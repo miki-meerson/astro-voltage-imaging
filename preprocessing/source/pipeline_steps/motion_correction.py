@@ -136,7 +136,7 @@ def run_motion_correction(video_path, mc_params, workspace_root, apply_to_path=N
         return volparams(params_dict=opts_dict)
 
     def cluster_setup():
-        c, dview, n_processes = cm.cluster.setup_cluster(backend='local', n_processes=None, single_thread=False)
+        c, dview, n_processes = cm.cluster.setup_cluster(backend='local', n_processes=len(os.sched_getaffinity(0)), single_thread=False)
         return dview
 
     def resolve_mmap_path(mmap_file):

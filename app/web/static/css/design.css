@@ -26,6 +26,8 @@
   --wait-bg: #faedc8;    --wait-fg: #765000;
   --bad-bg: #fadadd;     --bad-fg: #9e1d2b;
   --off-bg: #e6e9ef;     --off-fg: #566274;
+  --stage-confirm-bg: #fcf0a8; --stage-confirm-fg: #6b5a00; --stage-s2p-bg: #fbd5e6; --stage-s2p-fg: #9c1f5c; --stage-analysis-bg: #e5d9fa; --stage-analysis-fg: #5a2d9c;
+  --star-on: #d99a00;
 
   /* the sign convention (the one definition is app/services/polarity.py; JS twin polarity.js): up / brighter / red = depolarization */
   --dep: #e5384b;
@@ -57,6 +59,8 @@
     --wait-bg: #43360f; --wait-fg: #f0c25a;
     --bad-bg: #4a1c22; --bad-fg: #ff8d98;
     --off-bg: #232c38; --off-fg: #9aa8b7;
+    --stage-confirm-bg: #4a4110; --stage-confirm-fg: #f3dc62; --stage-s2p-bg: #4d1b36; --stage-s2p-fg: #ff9ccb; --stage-analysis-bg: #33224f; --stage-analysis-fg: #c4a6ff;
+    --star-on: #ffcc3d;
     --dep: #ff5d6c; --hyper: #4fa3ff;
   }
 }
@@ -73,6 +77,8 @@
   --wait-bg: #43360f; --wait-fg: #f0c25a;
   --bad-bg: #4a1c22; --bad-fg: #ff8d98;
   --off-bg: #232c38; --off-fg: #9aa8b7;
+  --stage-confirm-bg: #4a4110; --stage-confirm-fg: #f3dc62; --stage-s2p-bg: #4d1b36; --stage-s2p-fg: #ff9ccb; --stage-analysis-bg: #33224f; --stage-analysis-fg: #c4a6ff;
+    --star-on: #ffcc3d;
   --dep: #ff5d6c; --hyper: #4fa3ff;
 }
 
@@ -176,6 +182,14 @@ tbody tr:last-child td { border-bottom: 0; }
 .chip.pending, .chip.waiting, .chip.warn { background: var(--wait-bg); color: var(--wait-fg); }
 .chip.failed, .chip.bad { background: var(--bad-bg); color: var(--bad-fg); }
 .chip.cancelled, .chip.blocked, .chip.not_run, .chip.off { background: var(--off-bg); color: var(--off-fg); }
+.chip.stage-preprocessing_review { background: var(--stage-confirm-bg); color: var(--stage-confirm-fg); }
+.chip.stage-awaiting_suite2p { background: var(--stage-s2p-bg); color: var(--stage-s2p-fg); }
+.chip.stage-analysis_ready { background: var(--stage-analysis-bg); color: var(--stage-analysis-fg); }
+/* the favorite mark of the experiment lists: a big star, gold when on, and a gold edge on the row */
+button.star { background: none; border-color: transparent; color: var(--muted); font-size: 22px; line-height: 1; min-height: 32px; padding: 0 7px; }
+button.star:hover { background: var(--surface-2); color: var(--star-on); }
+button.star.on { color: var(--star-on); }
+tr.favorite > td:first-child { box-shadow: inset 3px 0 0 var(--star-on); }
 .chip.running::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: currentColor; animation: pulse 1.2s ease-in-out infinite; }
 @keyframes pulse { 50% { opacity: 0.25; } }
 

@@ -10,9 +10,11 @@ import sqlite3
 
 from app.db.core import connect, rows, tx
 from app.settings import Settings
+from utils import globals_utils as g
 
 # workflow stages of an experiment (experiments.workflow_stage)
 STAGE_PREPROCESSING_PENDING = "preprocessing_pending"
+STAGE_PREPROCESSING_RUNNING = "preprocessing_running"
 STAGE_PREPROCESSING_REVIEW = "preprocessing_review"  # preprocessing finished, waiting for the user to confirm it
 STAGE_AWAITING_SUITE2P = "awaiting_suite2p"
 STAGE_ANALYSIS_READY = "analysis_ready"
@@ -24,24 +26,27 @@ REVIEW_CONFIRMED = "confirmed"
 RUN_CANCELLABLE_STATUSES = ("waiting", "pending", "queued", "running", "completed", "failed", "blocked")
 
 
+EXPERIMENT_FLAGS = {"favorite": "is_favorite", "control": "is_control"}  # the yes/no marks of an experiment: name -> column of the experiments table
+
+
 def _in_list(values) -> str:
     return ",".join("?" for _ in values)
 
 
 # ---- the experiment list and single experiments -----------------------------------------------------------------------------------------------
-def experiment_list(settings: Settings, favorites_only: bool) -> tuple[list[dict], dict | None]:
-    """(experiments with their cell count, newest scan-history row or None), newest recording first."""
+def experiment_list(settings: Settings, favorites_only: bool, kind: str = g.KIND_TWO_PHOTON) -> tuple[list[dict], dict | None]:
+    """(experiments of one `kind` with their cell count, newest scan-history row or None), newest recording first."""
     with connect(settings) as conn:
         experiments = rows(conn, """
             SELECT e.*, COALESCE(n.neuron_count, 0) AS neuron_count
             FROM experiments e
             LEFT JOIN (SELECT experiment_id, COUNT(*) AS neuron_count FROM neurons GROUP BY experiment_id) n ON n.experiment_id=e.id
-            WHERE (? = 0 OR e.is_favorite = 1)
+            WHERE (? = 0 OR e.is_favorite = 1) AND e.kind = ?
             ORDER BY substr(e.recording_date, 7, 4) DESC,
                      substr(e.recording_date, 4, 2) DESC,
                      substr(e.recording_date, 1, 2) DESC,
                      e.canonical_id ASC
-        """, (1 if favorites_only else 0,))
+        """, (1 if favorites_only else 0, kind))
         last = conn.execute("SELECT * FROM scan_history ORDER BY id DESC LIMIT 1").fetchone()
     return experiments, (dict(last) if last else None)
 
@@ -77,10 +82,12 @@ def experiment_source_path(settings: Settings, experiment_id: int) -> str | None
     return row["source_path"] if row is not None else None
 
 
-def set_favorite(settings: Settings, experiment_id: int, favorite: bool) -> bool:
-    """Mark or unmark an experiment as favorite. False when the experiment is unknown."""
+def set_flag(settings: Settings, experiment_id: int, flag: str, value: bool) -> bool:
+    """Set or clear one of the marks of an experiment (`flag` is a key of EXPERIMENT_FLAGS). False when the experiment is unknown; ValueError for another flag."""
+    if flag not in EXPERIMENT_FLAGS:
+        raise ValueError(f"Unknown mark {flag!r}: one of {', '.join(EXPERIMENT_FLAGS)}.")
     with tx(settings) as conn:
-        updated = conn.execute("UPDATE experiments SET is_favorite=?, updated_at=CURRENT_TIMESTAMP WHERE id=?", (1 if favorite else 0, experiment_id)).rowcount
+        updated = conn.execute(f"UPDATE experiments SET {EXPERIMENT_FLAGS[flag]}=?, updated_at=CURRENT_TIMESTAMP WHERE id=?", (1 if value else 0, experiment_id)).rowcount
     return bool(updated)
 
 
@@ -176,8 +183,9 @@ def _insert_neurons(conn, experiment_id: int, neurons: list[dict]) -> None:
         )
 
 
-def insert_experiment(settings: Settings, fields: dict, report: dict, workflow_stage: str, preprocessing_review_state: str, suite2p_review_state: str, neurons: list[dict]) -> int:
-    """Register an experiment with its cells and return its id. `fields` are canonical_id, source_path, cage, mouse_name, recording_date, behavior, fov,
+def insert_experiment(settings: Settings, fields: dict, report: dict, workflow_stage: str, preprocessing_review_state: str, suite2p_review_state: str, neurons: list[dict],
+                      kind: str = g.KIND_TWO_PHOTON) -> int:
+    """Register an experiment of type `kind` with its cells and return its id. `fields` are canonical_id, source_path, cage, mouse_name, recording_date, behavior, fov,
     z_plane, zoom. When another call registered the same experiment in the meantime, the id of that one is returned."""
     with tx(settings) as conn:
         try:
@@ -185,13 +193,13 @@ def insert_experiment(settings: Settings, fields: dict, report: dict, workflow_s
                 """
                 INSERT INTO experiments(
                   canonical_id,source_path,cage,mouse_name,recording_date,behavior,fov,z_plane,zoom,
-                  validation_state,validation_report,workflow_stage,preprocessing_review_state,suite2p_review_state
-                ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+                  validation_state,validation_report,workflow_stage,preprocessing_review_state,suite2p_review_state,kind
+                ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
                 """,
                 (
                     fields["canonical_id"], fields["source_path"], fields["cage"], fields["mouse_name"], fields["recording_date"], fields["behavior"],
                     fields["fov"], fields["z_plane"], fields["zoom"],
-                    report["state"], json.dumps(report), workflow_stage, preprocessing_review_state, suite2p_review_state,
+                    report["state"], json.dumps(report), workflow_stage, preprocessing_review_state, suite2p_review_state, kind,
                 ),
             )
         except sqlite3.IntegrityError:
@@ -227,7 +235,8 @@ def finish_scan(settings: Settings, scan_id: int, completed_at: str, summary: di
 
 
 # ---- the registry: confirm, remove, reset -----------------------------------------------------------------------------------------------------
-def confirm_preprocessing(settings: Settings, experiment_id: int) -> None:
+def confirm_preprocessing(settings: Settings, experiment_id: int, stage: str = STAGE_AWAITING_SUITE2P) -> None:
+    """The preprocessing was reviewed and confirmed: the experiment moves on to `stage` (a two-photon experiment waits for Suite2p, a 1P one is ready for analysis)."""
     with tx(settings) as conn:
         conn.execute(
             """
@@ -237,7 +246,7 @@ def confirm_preprocessing(settings: Settings, experiment_id: int) -> None:
                 updated_at=CURRENT_TIMESTAMP
             WHERE id=?
             """,
-            (REVIEW_CONFIRMED, STAGE_AWAITING_SUITE2P, experiment_id),
+            (REVIEW_CONFIRMED, stage, experiment_id),
         )
 
 
@@ -297,7 +306,7 @@ def remove_experiment(settings: Settings, experiment_id: int, note: str) -> tupl
 
 
 def reset_experiment(settings: Settings, experiment_id: int, report: dict, workflow_stage: str, preprocessing_review_state: str) -> tuple[dict, list[dict]]:
-    """Delete the runs, cells, confirmed cells and metadata overrides of an experiment and put it back to `workflow_stage` with a fresh validation report.
+    """Delete the runs, cells and metadata overrides of an experiment and put it back to `workflow_stage` with a fresh validation report.
     Returns ({table: number of rows deleted}, the deleted run rows). Raises ValueError when the experiment is unknown."""
     with tx(settings) as conn:
         if conn.execute("SELECT 1 FROM experiments WHERE id=?", (experiment_id,)).fetchone() is None:
@@ -306,10 +315,8 @@ def reset_experiment(settings: Settings, experiment_id: int, report: dict, workf
         counts = {
             "runs": len(run_rows),
             "neurons": conn.execute("SELECT COUNT(*) AS n FROM neurons WHERE experiment_id=?", (experiment_id,)).fetchone()["n"],
-            "confirmed_neurons": conn.execute("SELECT COUNT(*) AS n FROM confirmed_neurons WHERE experiment_id=?", (experiment_id,)).fetchone()["n"],
             "metadata_overrides": conn.execute("SELECT COUNT(*) AS n FROM metadata_overrides WHERE experiment_id=?", (experiment_id,)).fetchone()["n"],
         }
-        conn.execute("DELETE FROM confirmed_neurons WHERE experiment_id=?", (experiment_id,))
         conn.execute("DELETE FROM metadata_overrides WHERE experiment_id=?", (experiment_id,))
         conn.execute("DELETE FROM analysis_runs WHERE experiment_id=?", (experiment_id,))
         conn.execute("DELETE FROM neurons WHERE experiment_id=?", (experiment_id,))

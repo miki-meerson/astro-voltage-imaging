@@ -1,0 +1,63 @@
+{% extends "base.html" %}
+{% block head_extra %}{% if active %}<meta http-equiv="refresh" content="15">{% endif %}{% endblock %}
+{% set stage_labels = {"preprocessing_pending": "preprocessing", "preprocessing_running": "preprocessing running", "preprocessing_review": "confirm preprocessing", "analysis_ready": "ready for analysis"} %}
+{% block title %}1P experiments{% endblock %}
+{% block body %}
+<div class="page-head">
+  <div>
+    <h1>1P experiments</h1>
+    <p class="muted">Camera movies with a blue laser: motion and photobleaching correction, then the laser waveform synced to the movie. <a href="/">2P experiments</a></p>
+  </div>
+  <div class="toolbar">
+    <a class="button {{ 'secondary' if favorites_only else '' }}" href="/onep">All</a>
+    <a class="button {{ '' if favorites_only else 'secondary' }}" href="/onep?favorites=1">&#9733; Starred</a>
+  </div>
+</div>
+
+<details class="panel">
+  <summary>Add an experiment</summary>
+  <form method="post" action="/onep/add" class="stack" style="margin-top:12px">
+    <input type="hidden" name="run" value="1">
+    <input name="path" placeholder="Z:\...\16-11-2026-ans\FOV1\z-87-steps" required>
+    <div class="toolbar"><a class="button secondary" href="/onep/browse">Browse</a><button>Add and run</button></div>
+  </form>
+  <p class="muted small">The steps that are not done yet start on the cluster. A folder that is processed already is ready for analysis, except for the laser sync.</p>
+</details>
+
+<div class="table-wrap">
+  <table>
+    <thead><tr><th></th><th>Experiment</th><th>Date</th><th>Mouse / FOV / z</th><th>Where it is</th><th>Validation</th><th></th></tr></thead>
+    <tbody>
+      {% for e in experiments %}
+      <tr{% if e.is_favorite %} class="favorite"{% endif %}>
+        <td>
+          <form method="post" action="/experiments/{{ e.id }}/favorite">
+            <input type="hidden" name="value" value="{{ 0 if e.is_favorite else 1 }}">
+            <input type="hidden" name="next" value="{{ request.full_path }}">
+            <button class="star{{ ' on' if e.is_favorite }}" title="{{ 'Unstar' if e.is_favorite else 'Star' }}" aria-label="{{ 'Unstar experiment' if e.is_favorite else 'Star experiment' }}">{{ "&#9733;"|safe if e.is_favorite else "&#9734;"|safe }}</button>
+          </form>
+        </td>
+        <td><a href="/onep/{{ e.id }}"><b>{{ e.canonical_id }}</b></a>{% if e.is_control %} <span class="chip off" title="Marked as a control experiment">control</span>{% endif %}</td>
+        <td>{{ e.recording_date }}</td>
+        <td>{{ e.cage }} / {{ e.mouse_name }} / {{ e.behavior }} / {{ e.fov }} / z{{ e.z_plane }} {{ e.zoom }}</td>
+        <td><span class="chip stage-{{ e.workflow_stage }}">{{ stage_labels.get(e.workflow_stage, e.workflow_stage) }}</span> <span class="muted small">{{ e.steps_done|length }} of 3 steps done</span></td>
+        <td><span class="chip {{ e.validation_state }}">{{ e.validation_state }}</span></td>
+        <td>
+          <div class="toolbar">
+            <a class="button small" href="/onep/{{ e.id }}">Open</a>
+            <form method="post" action="/experiments/{{ e.id }}/control">
+              <input type="hidden" name="value" value="{{ 0 if e.is_control else 1 }}">
+              <input type="hidden" name="next" value="{{ request.full_path }}">
+              <button class="secondary small">{{ "Unmark control" if e.is_control else "Mark as control" }}</button>
+            </form>
+            <form method="post" action="/onep/{{ e.id }}/remove" onsubmit="return confirm('Remove this experiment from the app and block future scans from adding it again?');"><button class="danger small">Remove</button></form>
+          </div>
+        </td>
+      </tr>
+      {% else %}
+      <tr><td colspan="7" class="muted">{% if favorites_only %}No starred 1P experiments: star one with the star in its row.{% else %}No 1P experiments yet: add one above.{% endif %}</td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% endblock %}

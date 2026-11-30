@@ -27,6 +27,11 @@ class Settings:
         return self.raw.get("cluster", {})
 
     @property
+    def onep_roots(self) -> list[Path]:
+        """The folders the 1P browse page starts from and may open (`onep_roots` of the configuration; [] when there are none)."""
+        return [Path(p) for p in self.raw.get("onep_roots") or []]
+
+    @property
     def defaults(self) -> dict:
         """The `defaults` section of the configuration: the default parameters of each step ({} when there is none)."""
         return self.raw.get("defaults", {})

@@ -1,5 +1,7 @@
 (function () {
-  const EXP_ID = JSON.parse(document.getElementById("page-data").textContent).expId;
+  const PAGE = JSON.parse(document.getElementById("page-data").textContent);
+  const BASE = PAGE.movieBase || `/experiments/${PAGE.expId}`;  // where the movie, chunk and mean-intensity requests go: the experiment's pages, or those of a 1P experiment (/onep/<id>)
+  const COLORS = {astro: "#37c6a6", neuron: "#4aa3ff"};  // the line of each movie in the mean-intensity plot
   const KEEP_BEHIND = 1, KEEP_AHEAD = 3, PREFETCH = 2;  // chunks kept in memory around the current one, and chunks asked for ahead of the playing
 
   // The corrected movie is played from chunks of about 2 seconds that the page asks for one after the other, a little ahead of the playing,
@@ -32,7 +34,7 @@
       if (state.chunks.has(index)) return;
       if (index < 0 || index * state.meta.chunk_frames >= state.meta.frames) return;
       if (!state.pending.has(index)) {
-        const request = fetch(`/experiments/${EXP_ID}/movie/chunk?kind=${encodeURIComponent(kind)}&chunk=${index}`)
+        const request = fetch(`${BASE}/movie/chunk?kind=${encodeURIComponent(kind)}&chunk=${index}`)
           .then(async response => {
             if (!response.ok) throw new Error((await response.json()).error || `The movie chunk ${index} could not be loaded.`);
             state.chunks.set(index, new Uint8Array(await response.arrayBuffer()));
@@ -118,7 +120,7 @@
     async function load() {
       setMessage("Loading movie...");
       try {
-        const response = await fetch(`/experiments/${EXP_ID}/movie/meta?kind=${encodeURIComponent(kind)}`);
+        const response = await fetch(`${BASE}/movie/meta?kind=${encodeURIComponent(kind)}`);
         const meta = await response.json();
         if (!response.ok || !meta.available) throw new Error(meta.message || "Movie is unavailable.");
         state.meta = meta;
@@ -154,7 +156,7 @@
     const pad = {left: 70, right: 22, top: 24, bottom: 54};
     const plotW = width - pad.left - pad.right;
     const plotH = height - pad.top - pad.bottom;
-    const series = ["astro", "neuron"].map(kind => ({kind, color: kind === "astro" ? "#37c6a6" : "#4aa3ff", data: payload.series[kind]})).filter(s => s.data?.available);
+    const series = Object.keys(payload.series).map(kind => ({kind, color: COLORS[kind], data: payload.series[kind]})).filter(s => s.data?.available);
     const allT = series.flatMap(s => s.data.time_s || []);
     const allY = series.flatMap(s => s.data.mean || []).filter(Number.isFinite);
     if (!series.length || !allT.length || !allY.length) {
@@ -241,7 +243,7 @@
   function renderQcMetrics(payload) {
     const box = document.getElementById("qc-metrics");
     box.innerHTML = "";
-    for (const kind of ["astro", "neuron"]) {
+    for (const kind of Object.keys(payload.series)) {
       const qc = payload.series[kind]?.qc || {};
       const wanted = ["bleach_tau", "bleach_r2", "residual_slope_post_correction", "global_dff_std", "corrected_mean_intensity"];
       for (const key of wanted) {
@@ -258,7 +260,7 @@
   async function loadMeanIntensity() {
     const summary = document.getElementById("intensity-summary");
     try {
-      const res = await fetch(`/experiments/${EXP_ID}/preprocessing/mean-intensity/data`);
+      const res = await fetch(`${BASE}/preprocessing/mean-intensity/data`);
       const data = await res.json();
       if (!res.ok || !data.available) throw new Error(data.message || "Mean intensity data are unavailable.");
       const available = Object.values(data.series || {}).filter(s => s.available);
@@ -273,6 +275,8 @@
     }
   }
   document.querySelectorAll("[data-movie-viewer]").forEach(root => initPreprocessingMovieViewer(root, root.dataset.movieViewer));
-  loadMeanIntensity();
-  window.addEventListener("resize", () => { if (meanIntensity) drawMeanIntensity(meanIntensity); });
+  if (document.getElementById("intensity-canvas")) {  // the 1P page leaves the plot out (it has the laser and movie plot)
+    loadMeanIntensity();
+    window.addEventListener("resize", () => { if (meanIntensity) drawMeanIntensity(meanIntensity); });
+  }
 })();

@@ -85,6 +85,52 @@ MC_QC_FILE = "motion_correction_qc.json"  # qc/
 PB_MOVIE = "photobleaching_corrected.tif"  # pb_corrected/ (with a channel prefix for 2-channel movies; see ASTRO_PB_MOVIE)
 PB_FIT_FILE = "pb_corrected_fit_params.npz"  # pb_corrected/ (with a channel prefix for 2-channel movies)
 
+# ---- 1P experiments: a second type of experiment (one channel recorded with the camera, a blue laser driven by a MATLAB script) with its own pipeline ----------
+KIND_TWO_PHOTON = "two_photon"  # experiments.kind of every experiment of the original pipeline (two-photon, two channels, Suite2p)
+KIND_ONE_PHOTON = "one_photon"  # experiments.kind of a 1P experiment: motion and photobleaching correction, then the laser waveform synced to the movie
+ONEP_RAW_GLOB = "Image_*.raw"  # the camera movie in the experiment folder
+ONEP_RAW_VIDEO = "raw_video.tif"  # pipeline_results/: the camera movie as a tif (written by the 1P motion correction step; CaImAn cannot read .raw)
+LASER_MAT_GLOB = "LaserWaveform_*.mat"  # the laser waveform the MATLAB script saves, in the experiment folder or the FOV folder above it
+ONEP_PB_QC_METRICS = "photobleaching_qc.json"  # qc/ (one channel: no suffix, as the plain-named files of the motion and photobleaching steps)
+ONEP_PB_QC_TRACE = "photobleaching_qc_trace.npz"
+ONEP_PB_QC_PLOT = "photobleaching_qc_plot.png"
+LASER_DIR = "laser"  # pipeline_results/: the laser waveforms synced to the movie
+LASER_WAVEFORMS_FILE = "laser_waveforms.npz"
+LASER_SUMMARY_FILE = "laser_summary.json"
+ONEP_MOVIE_KIND = "onep"  # the "kind" of the one movie of a 1P experiment in the movie and photobleaching-QC requests (a two-photon experiment has "astro" and "neuron")
+ONEP_STEP_MOTION = "motion_correction_1p"  # the preprocessing steps of a 1P experiment (the step names of preprocessing_steps and of the params json)
+ONEP_STEP_PHOTOBLEACHING = "photobleaching_correction_1p"
+ONEP_STEP_LASER = "laser_sync"
+ONEP_STEP_TRIM = "trim_start"  # the optional step after the laser sync: frames cut from the start of the movie, the laser waveform cut with them
+ONEP_TRIM_KIND = "onep_trimmed"  # the "kind" of the trimmed movie in the movie requests (see ONEP_MOVIE_KIND)
+PARAM_LASER_SOURCE = "laser_choice"  # key of the params json (and of the laser summary) of the laser sync step: LASER_SOURCE_AUTO (the laser ThorSync recorded, else the MATLAB waveform) or LASER_SOURCE_MATLAB
+LASER_SOURCE_AUTO = "auto"
+LASER_FROM_THORSYNC = "thorsync"  # "source" of the laser in the validation report of a 1P experiment: a digital laser channel of the ThorSync episode
+LASER_FROM_MATLAB_FILE = "matlab_file"  # ... or the LaserWaveform_*.mat file
+LASER_DIGITAL_CHANNEL_NAMES = ("488_Dig", "488Dig")  # the digital laser channel of the ThorSync episode on the old and the new microscope, in the order tried
+ONEP_PREPROCESSING_CONFIG_KEY = "onep_preprocessing"  # key of `defaults` in the configuration: the default parameters of the preprocessing run of a 1P experiment
+LASER_SOURCE_MATLAB = "matlab"  # the laser sync uses the LaserWaveform_*.mat, started at the DAQ trigger, even when ThorSync recorded the laser
+PARAM_LASER_OFFSET = "laser_offset_seconds"  # key of the params json of the laser sync step: seconds to move the laser later (negative: earlier) on the movie, entered by hand
+PARAM_TRIM_FRAMES = "trim_frames"  # key of the params json of the trim step: how many frames to cut from the start
+TRIMMED_DIR = "trimmed"  # pipeline_results/: what the trim step writes (the laser waveform without the first frames; the movie itself is not copied)
+ONEP_STA_STEP = "onep_sta"  # the stim-triggered average of a 1P experiment (utils/onep_sta.py): a run step started by hand; it is not one of STEPS, which would change what COMPLETED means for a two-photon experiment
+FOV_BLUE_SLM_GLOB = "blue?slm?*.tif"  # (the microscope writes "blue_slm_001.tif" or "blue-slm_001.tif": the separators may be - or _) the FOV folder above a 1P experiment: the widefield image of the blue SLM patterns (the cells the laser is directed at), over the whole FOV
+FOV_WIDEFIELD_GLOB = "WF_*.tif"  # ... and the widefield images of the red channel, over the whole FOV (one per z)
+ONEP_TRACE_STEP = "onep_roi_traces"  # the traces of the ROIs in the whole corrected movie (utils/onep_roi_traces.py): a cluster run step started by hand, after the ROIs; not one of STEPS either
+ONEP_ROI_TRACES_FILE = "onep_roi_traces.npz"  # <run>/: the mean of the movie over each ROI of each group, frame by frame
+ONEP_TRACE_JOB_SCRIPT = "run_onep_roi_traces.sh"  # in CLUSTER_CODE_DIR: the sbatch script of that step
+ONEP_F0_SECONDS = 10.0  # the baseline F0 of the ROI traces of a 1P experiment is their mean over this many seconds from the start of the recording
+ONEP_ROI_STEP = "onep_rois"  # the PCA / ICA ROIs of the STA movies of a 1P experiment (utils/onep_rois.py): a local run step started by hand, after the STA; not one of STEPS either
+ONEP_ROI_SUMMARY_FILE = "onep_rois_summary.json"  # <run>/: the settings, the STA run it was made from and, per group of stims, the ROIs found and the p values
+ONEP_RELIABLE_HIT_RATE = 0.5  # a ROI is reliable when its response goes the same way (up: depolarizing, or down: hyperpolarizing) in at least this share of the stims (and the sign-flip test over the stims is significant)
+ONEP_ROI_SPLIT_TEMPLATE = "onep_rois_split_{group}.npz"  # <run>/: the ROIs of the split-half test of one group (found in one half of the stims, tested in the other), their shapes and traces in both halves
+ONEP_ROI_GROUP_TEMPLATE = "onep_rois_group_{group}.npz"  # <run>/: the ROIs of one group of stims, their traces, the control traces and the null
+ONEP_STA_JOB_SCRIPT = "run_onep_sta.sh"  # in CLUSTER_CODE_DIR: the sbatch script of that step
+ONEP_STA_SUMMARY_FILE = "onep_sta_summary.json"  # <run>/: the settings, the stims and their groups, the windows and what the average was made of
+ONEP_STA_BACKGROUND_FILE = "onep_sta_background.npz"  # <run>/: the mean image, the background mask and trace, the slope of every pixel on it
+ONEP_STA_GROUP_TEMPLATE = "onep_sta_group_{group}.npz"  # <run>/: the stim-triggered average movies (with and without the background regressed) of one group of stims
+THORSYNC_SAMPLING_RATE_HZ = 30000  # samples per second of the ThorSync recording (laser waveform, FrameOut, DAQ trigger)
+
 # ---- experiment registry (experiments service): files the validation looks for in the experiment folder, runtime folders --------------------
 EXPERIMENT_XML = "Experiment.xml"  # the microscope's settings file of an experiment (frame rate, ...)
 IMAGING_CSV_GLOB = "imaging_*.csv"  # behavior recorded as a CSV next to the movie
@@ -102,8 +148,7 @@ NEGATIVE_SIGN = "negative"
 STA_STEP_PREFIX = "sta:"  # the pipeline step of a hypothesis is STA_STEP_PREFIX + its name (for example "sta:fast"); see utils/hypotheses.py
 HYPOTHESES_FILE = "hypotheses.yml"  # <project folder>/: the hypothesis catalogue of the user
 HYPOTHESES_EXAMPLE_FILE = "hypotheses.example.yml"  # <project folder>/: the tracked catalogue that is used when there is no hypotheses.yml
-RUNTIME_DIR = "runtime"  # under the project folder: database, outputs, logs, confirmed-cell data
-SCIENTIFIC_DATABASE_DIR = "scientific_database"  # <runtime>/scientific_database/<canonical_id>/ : the confirmed-cell data of one experiment
+RUNTIME_DIR = "runtime"  # under the project folder: database, outputs, logs
 
 # ---- area 5 (utils / cluster jobs / tools): Suite2p outputs (<experiment>/pipeline_results/for_suite2p/suite2p/plane0/), motion-correction outputs, STA job files
 SUITE2P_ISCELL_FILE = "iscell.npy"
@@ -139,10 +184,7 @@ STA_SKIPPED_BEHAVIORAL_GROUPS = "sta_maps_skipped_behavioral_groups.json"
 NEURON_STA_TEMPLATE = "neuron_sta{suffix}.npz"  # cell folder of an STA run
 PEAK_DETECTION_PARAMS_FILE = "peak_detection_params.npz"  # cell folder of a spike run and of an STA run
 
-# ---- area 4 (cells / spikes / confirmed cells): <runtime>/scientific_database/<canonical_id>/cell_<N>/{spikes,sta}/ ---------------------------------------
-CONFIRMED_SPIKES_SUBDIR = "spikes"  # copy of the spike label file of a confirmed cell
-CONFIRMED_STA_SUBDIR = "sta"  # copies of the STA result files and the cluster masks of a confirmed cell
-CONFIRMED_CLUSTER_MASKS_TEMPLATE = "{name}_cluster_masks.npz"  # name: name of the STA result file without .npz
+# ---- area 4 (cells / spikes) ---------------------------------------
 STA_MOVIE_NPY_TEMPLATE = "{name}_bin{bin}.npy"  # name = STA_MOVIE_NPY_PREFIX or STA_MOVIE_NPY_PREFIX_<group>; cell folder of an STA run
 
 # ---- area 3 (runs / monitoring / adapters): files of an app run folder, cluster-code scripts ----------------------------------------------
@@ -174,3 +216,4 @@ SNAPT_CELL_TEMPLATE = "cell_{cell}.npz"  # in SNAPT_DIR: the propagation maps of
 SNAPT_SUMMARY = "snapt_summary.json"  # <snapt run>/: the runs it used, its settings, the cells done and the cells left out with the reason
 RUN_DIR_TEMPLATE = "{canonical_id}__cell_{cell}__{step}__run_{run_id}"  # <outputs root>/: the folder of one app run (the fields are made file-name safe by the caller)
 RUN_DIR_ATTEMPT_TEMPLATE = RUN_DIR_TEMPLATE + "__attempt_{attempt}"  # when the folder above exists already
+ANATOMY_RADIUS_UM = 25.0  # the default half-size of the window around a ROI, in micrometres: the same piece of tissue at any zoom (about 64 pixels at 0.4 um per pixel)

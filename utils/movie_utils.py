@@ -1,3 +1,4 @@
+import base64
 from functools import lru_cache
 import os
 import numpy as np
@@ -78,6 +79,38 @@ def read_pixel_size_um(source_dir) -> float:
         raise ValueError(f"The pixel size (um) could not be read from {xml_path} ({type(exc).__name__}: {exc}). Check that {g.EXPERIMENT_XML} is there and has the LSM pixelWidthUM and pixelHeightUM.") from exc
 
 
+@lru_cache(maxsize=None)
+def read_onep_parameters(source_dir) -> dict:
+    """{fps, width, height, pixel_um} of a 1P experiment from its Experiment.xml: the frame rate is the LSM frameRate (a float: at ~500 fps the integer of `read_frame_rate` would drift a
+    frame every few seconds), the frame size and the size of a pixel those of the Camera (a pixel of the binned camera image). A ValueError names the file and what is missing."""
+    xml_path = path_for(PathKind.EXPERIMENT_XML, source_dir)
+    try:
+        root = ET.parse(xml_path).getroot()
+        lsm, camera = root.find("LSM"), root.find("Camera")
+        fps, pixel_um = float(lsm.attrib["frameRate"].replace(",", "")), float(camera.attrib["pixelSizeUM"].replace(",", ""))
+        width, height = _xml_int(camera.attrib["width"]), _xml_int(camera.attrib["height"])
+        if not fps > 0 or not pixel_um > 0 or width < 1 or height < 1:
+            raise ValueError(f"frameRate {fps}, pixelSizeUM {pixel_um}, width {width}, height {height} must all be positive")
+        return {"fps": fps, "width": width, "height": height, "pixel_um": pixel_um}
+    except (OSError, ET.ParseError, AttributeError, KeyError, ValueError) as exc:
+        raise ValueError(f"The frame rate and pixel size of the camera could not be read from {xml_path} ({type(exc).__name__}: {exc}). A 1P experiment needs the LSM frameRate and the Camera pixelSizeUM, width and height in {g.EXPERIMENT_XML}.") from exc
+
+
+def read_onep_crop(source_dir) -> dict:
+    """The rectangle of the whole-FOV widefield images (binned camera pixels, the pixels of the tifs of the FOV folder) the movie of a 1P experiment is taken from, from the Camera of its
+    Experiment.xml: {x, y, width, height}. A ValueError names the file and what is missing."""
+    xml_path = path_for(PathKind.EXPERIMENT_XML, source_dir)
+    try:
+        camera = ET.parse(xml_path).getroot().find("Camera").attrib
+        binning = _xml_int(camera["binning"])
+        left, top, width, height = _xml_int(camera["left"]) // binning, _xml_int(camera["top"]) // binning, _xml_int(camera["width"]), _xml_int(camera["height"])
+        if binning < 1 or width < 1 or height < 1 or left < 0 or top < 0:
+            raise ValueError(f"binning {binning}, left {left}, top {top}, width {width}, height {height} are not a rectangle")
+        return {"x": left, "y": top, "width": width, "height": height}
+    except (OSError, ET.ParseError, AttributeError, KeyError, ValueError) as exc:
+        raise ValueError(f"The rectangle of the movie in the FOV could not be read from {xml_path} ({type(exc).__name__}: {exc}). It needs the Camera binning, left, top, width and height in {g.EXPERIMENT_XML}.") from exc
+
+
 def get_raw_movie_dtype(movie_path) -> np.dtype:
     """The dtype of a movie as it was recorded: uint16 for a .raw file, the stored dtype for a tif. Any other format is a ValueError."""
     ext = os.path.splitext(movie_path)[1].lower()
@@ -97,6 +130,36 @@ def get_signed_movie_dtype(movie_path) -> np.dtype:
         return dtype
     wider = {np.dtype(np.uint8): np.int16, np.dtype(np.uint16): np.int32, np.dtype(np.uint32): np.int64, np.dtype(np.uint64): np.float64}
     return np.dtype(wider.get(dtype, np.float32))
+
+
+def open_movie_memmap(path) -> np.ndarray:
+    """A tif movie as a (time, y, x) array that is read from the file only where it is indexed."""
+    try:
+        movie = np.asarray(tifffile.memmap(path))
+    except ValueError:  # tifffile cannot memory-map this file (compressed or not contiguous): read it through its series
+        with tifffile.TiffFile(path) as tif:
+            movie = np.asarray(tif.series[0].asarray(out="memmap"))
+    if movie.ndim == 2:
+        movie = movie[np.newaxis]
+    while movie.ndim > 3:
+        movie = movie[:, 0]
+    return movie
+
+
+def raw_movie_to_tif(raw_path, tif_path, width, height, target_dtype, log=print) -> int:
+    """Write the frames of a camera .raw movie (uint16, frames of `height` x `width` one after the other) to a bigtiff, frame by frame, as `target_dtype` (CaImAn cannot read .raw). Returns the
+    number of frames. A ValueError names the file when its size is not a whole number of frames."""
+    raw = np.memmap(raw_path, dtype=np.uint16, mode="r")
+    frame_pixels = int(height) * int(width)
+    if raw.size % frame_pixels:
+        raise ValueError(f"Raw movie size is not divisible by the frame size ({width} x {height}): {raw_path}")
+    movie = raw.reshape((int(raw.size // frame_pixels), int(height), int(width)))
+    with tifffile.TiffWriter(tif_path, bigtiff=True) as writer:
+        for index in range(movie.shape[0]):
+            writer.write(cast_movie_for_tiff_save(movie[index], target_dtype), contiguous=True)
+            if index and index % 5000 == 0:
+                log(f"Wrote {index}/{movie.shape[0]} frames of the raw movie as a tif")
+    return int(movie.shape[0])
 
 
 def cast_movie_for_tiff_save(movie, target_dtype) -> np.ndarray:
@@ -155,6 +218,17 @@ def read_astro_movie(path, as_memmap=False):
     this helper.
     """
     return read_movie(path, as_memmap=as_memmap, is_negative_gevi=True)
+
+
+def image_to_uint8(image: np.ndarray, low_percentile: float = 1.0, high_percentile: float = 99.0) -> np.ndarray:
+    """The image on a grey scale as unsigned bytes: its `low_percentile` is 0, its `high_percentile` 255, clipped in between."""
+    low, high = np.percentile(image, [low_percentile, high_percentile])
+    return (np.clip((image - low) / max(float(high - low), 1e-9), 0, 1) * 255).astype(np.uint8)
+
+
+def to_base64(array: np.ndarray) -> str:
+    """The bytes of the array (as it is laid out in memory, row by row) as base64 text, for a page that draws it."""
+    return base64.b64encode(np.ascontiguousarray(array).tobytes()).decode("ascii")
 
 
 def spatial_bin_movie(movie: np.ndarray, bin_factor: int) -> np.ndarray:

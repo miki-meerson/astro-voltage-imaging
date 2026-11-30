@@ -97,15 +97,15 @@ def reset_experiment_data(experiment_id):
         return render_template("error.html", title="Reset Data Failed", message=str(exc)), 400
 
 
-@bp.post("/experiments/<int:experiment_id>/favorite")
-def favorite_experiment(experiment_id):
+@bp.post("/experiments/<int:experiment_id>/<any(favorite, control):flag>")
+def mark_experiment(experiment_id, flag):
     settings = get_settings()
     try:
-        if not repo.set_favorite(settings, experiment_id, request.form.get("favorite") == "1"):
+        if not repo.set_flag(settings, experiment_id, flag, request.form.get("value") == "1"):
             return render_template("error.html", title="Missing Experiment", message="Experiment not found"), 404
         return redirect(safe_next(request.form.get("next"), url_for("index")))
     except (ValueError, OSError) as exc:
-        return render_template("error.html", title="Favorite Failed", message=str(exc)), 400
+        return render_template("error.html", title=f"{flag.title()} Failed", message=str(exc)), 400
 
 
 @bp.get("/experiments/<int:experiment_id>")

@@ -42,7 +42,7 @@ def _symmetric_decorrelation(w: np.ndarray) -> np.ndarray:
     return vectors @ np.diag(values ** -0.5) @ vectors.T @ w
 
 
-def _fast_ica(whitened: np.ndarray, seed: int, max_iter: int = 500, tolerance: float = 1e-7) -> tuple[np.ndarray, bool]:
+def fast_ica(whitened: np.ndarray, seed: int, max_iter: int = 500, tolerance: float = 1e-7) -> tuple[np.ndarray, bool]:
     """(unmixing matrix, converged) of symmetric FastICA with the tanh nonlinearity on whitened data (components x samples)."""
     n_components, n_samples = whitened.shape
     w = _symmetric_decorrelation(np.random.default_rng(seed).standard_normal((n_components, n_components)))
@@ -61,7 +61,7 @@ def _spatial_ica(pca_maps: np.ndarray, seed: int) -> tuple[np.ndarray, bool]:
     centred = pca_maps - pca_maps.mean(axis=1, keepdims=True)
     values, vectors = np.linalg.eigh(centred @ centred.T / centred.shape[1])
     whitening = np.diag(np.maximum(values, np.finfo(np.float64).tiny) ** -0.5) @ vectors.T
-    unmixing, converged = _fast_ica(whitening @ centred, seed)
+    unmixing, converged = fast_ica(whitening @ centred, seed)
     return (unmixing @ whitening @ centred).astype(np.float32), converged
 
 

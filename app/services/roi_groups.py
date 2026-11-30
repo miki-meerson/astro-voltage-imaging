@@ -126,8 +126,8 @@ def _write_merge(source: str, stat: np.ndarray, group_rois: list[list[int]], rec
         raise
 
 
-def confirm_roi_groups(exp: dict) -> dict:
-    """Merge every saved group of ROIs into one ROI in the Suite2p result (F, Fneu, spks, stat and iscell in the plane0 folder), keeping the files as they were in a backup folder, and
+def confirm_roi_groups(exp: dict, skip: list[int] = ()) -> dict:
+    """Merge every saved group of ROIs (except the groups whose ids are in `skip`, which stay as separate ROIs) into one ROI in the Suite2p result (F, Fneu, spks, stat and iscell in the plane0 folder), keeping the files as they were in a backup folder, and
     save which ROIs were merged. Returns the payload. Raises ValueError when Suite2p is confirmed already, the groups are merged already or there are none, and FileNotFoundError when
     they were not found yet."""
     source = exp["source_path"]
@@ -137,8 +137,9 @@ def confirm_roi_groups(exp: dict) -> dict:
         raise ValueError("The groups are merged already.")
     if not state["saved"]:
         raise FileNotFoundError(state["warning"] or "No ROI groups are saved for this experiment: find them first.")
+    state["groups"] = [group for group in state["groups"] if group["id"] not in skip]
     if not state["groups"]:
-        raise ValueError(f"There are no groups to merge: no ROIs correlate at least {state['threshold']}. Find the groups again with a lower correlation.")
+        raise ValueError(f"There are no groups to merge: no ROIs correlate at least {state['threshold']} (or every group is left out). Find the groups again with a lower correlation.")
     backup = path_for(PathKind.SUITE2P_MERGE_BACKUP, source)
     if backup.exists():
         raise ValueError(f"The backup folder {backup} exists already: it holds the Suite2p result from before an earlier merge. Move it away first.")

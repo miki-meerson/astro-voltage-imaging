@@ -294,7 +294,7 @@ def confirm_suite2p(settings: Settings, experiment_id: int) -> int:
 def _delete_or_quarantine(path: Path, settings: Settings) -> str:
     if not path.exists():
         return "missing"
-    roots = [settings.output_root, settings.test_output_root, path_for(PathKind.SCIENTIFIC_DATABASE_ROOT, settings.project_root)]
+    roots = [settings.output_root, settings.test_output_root]
     if not path_within(path, *roots):
         raise ValueError(f"Refusing to remove non-runtime path: {path}")
     try:
@@ -314,14 +314,13 @@ def _delete_or_quarantine(path: Path, settings: Settings) -> str:
 
 
 def _remove_run_outputs(run_rows, canonical_id: str, settings: Settings) -> list[dict]:
-    """Delete (or quarantine, when locked) the output folder of every run and the confirmed-cell folder of the experiment."""
+    """Delete (or quarantine, when locked) the output folder of every run."""
     targets: list[Path] = []
     for run in run_rows:
         if run["output_dir"]:
             targets.append(Path(run["output_dir"]))
         elif run["stdout_path"]:
             targets.append(Path(run["stdout_path"]).parent)
-    targets.append(path_for(PathKind.SCIENTIFIC_DATABASE_EXPERIMENT, settings.project_root, canonical_id=canonical_id))
     cleaned, seen = [], set()
     for target in targets:
         if str(target) not in seen:

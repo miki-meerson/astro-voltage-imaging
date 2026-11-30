@@ -2,18 +2,34 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 from pathlib import Path
 
 import numpy as np
 from PIL import Image, ImageDraw
 
 from app.services.visualizations import _font, _gray_rgb, draw_scale_bar
+from utils import globals_utils as g
 from utils.file_utils import write_json
 from utils.movie_utils import read_astro_movie, read_pixel_size_um, spatial_bin_movie
 from utils.scale_bar import um_per_pixel
 from utils.sta_trace_utils import crop_bounds
 from utils.suite2p_utils import load_suite2p_context, neuron_centroid_binned
 from utils.paths_utils import PathKind, path_for, resolve_sta_paths
+
+
+
+
+def radius_in_pixels(params: dict, pixel_um: float) -> tuple[float, int]:
+    """(the radius in micrometres, the radius in full-resolution pixels) of the anatomical window of a run: `anatomy_radius_um` of the params (default g.ANATOMY_RADIUS_UM) over the size of a
+    pixel. A ValueError when the params still have the old `anatomy_radius_binned` (a number of pixels: the same number is a different piece of tissue at a different zoom) or the radius
+    is not positive."""
+    if "anatomy_radius_binned" in params or "default_radius_binned" in params:
+        raise ValueError("The anatomy radius is set in micrometres now: replace anatomy_radius_binned by anatomy_radius_um in defaults.anatomy of the configuration.")
+    radius_um = float(params.get("anatomy_radius_um", g.ANATOMY_RADIUS_UM))
+    if not radius_um > 0:
+        raise ValueError(f"anatomy_radius_um must be positive, not {radius_um}.")
+    return radius_um, max(1, int(round(radius_um / pixel_um)))
 
 
 def _sampled_mean_binned_movie(movie_path: Path, spatial_bin: int, max_frames: int = 1000) -> np.ndarray:
@@ -33,7 +49,7 @@ def _sampled_mean_binned_movie(movie_path: Path, spatial_bin: int, max_frames: i
     return (acc / max(count, 1)).astype(np.float32)
 
 
-def _draw_preview(path: Path, mean_image: np.ndarray, suite2p_ctx: dict, radius: int, spatial_bin: int, pixel_um: float, max_cells: int = 8) -> None:
+def _draw_preview(path: Path, mean_image: np.ndarray, suite2p_ctx: dict, radius_um: float, radius: int, spatial_bin: int, pixel_um: float, max_cells: int = 8) -> None:
     cells = list(range(min(int(suite2p_ctx["n_cells"]), max_cells)))
     tile_w, tile_h = 260, 260
     cols = min(4, max(1, len(cells)))
@@ -43,7 +59,7 @@ def _draw_preview(path: Path, mean_image: np.ndarray, suite2p_ctx: dict, radius:
     h = title_h + margin + rows * tile_h + (rows - 1) * gap
     canvas = Image.new("RGB", (w, h), "#0e1116")
     draw = ImageDraw.Draw(canvas)
-    draw.text((margin, 18), f"Anatomy Crop Preview | radius {radius * um_per_pixel(pixel_um, spatial_bin):.0f} µm", fill="#e7edf4", font=_font(22))
+    draw.text((margin, 18), f"Anatomy Crop Preview | radius {radius_um:g} µm", fill="#e7edf4", font=_font(22))
 
     base = _gray_rgb(mean_image).convert("RGB")
     scale = min(tile_w / max(base.width, 1), tile_h / max(base.height, 1))
@@ -88,7 +104,9 @@ def main() -> None:
     out.mkdir(parents=True, exist_ok=True)
     params = json.loads(args.params_json or "{}")
     spatial_bin = int(params.get("spatial_bin", 8))
-    radius = int(params.get("anatomy_radius_binned", params.get("default_radius_binned", 8)))
+    pixel_um = read_pixel_size_um(home)
+    radius_um, radius_px = radius_in_pixels(params, pixel_um)
+    radius = max(1, math.ceil(radius_px / spatial_bin))  # in the pixels of the binned mean image of this step: the preview
     paths = resolve_sta_paths(home)
 
     mean_image = _sampled_mean_binned_movie(paths.astro_movie_path, spatial_bin)
@@ -97,18 +115,20 @@ def main() -> None:
     sta_dir.mkdir(parents=True, exist_ok=True)
     np.savez_compressed(
         path_for(PathKind.ANATOMY_CROP_PARAMS, out),
-        anatomy_radius_binned=np.asarray(radius, dtype=np.int32),
+        anatomy_radius_um=np.asarray(radius_um, dtype=np.float64),
+        anatomy_radius_fullres_px=np.asarray(radius_px, dtype=np.int32),
         spatial_bin=np.asarray(spatial_bin, dtype=np.int32),
         home_dir=str(home),
         source="astro-analysis-pipeline anatomy_adapter",
         n_review_cells=np.asarray(int(suite2p_ctx["n_cells"]), dtype=np.int32),
     )
     np.save(path_for(PathKind.MEAN_ASTRO_BINNED, sta_dir), mean_image.astype(np.float32))
-    _draw_preview(path_for(PathKind.ANATOMY_CROP_PREVIEW_PNG, out), mean_image, suite2p_ctx, radius, spatial_bin, read_pixel_size_um(home))
+    _draw_preview(path_for(PathKind.ANATOMY_CROP_PREVIEW_PNG, out), mean_image, suite2p_ctx, radius_um, radius, spatial_bin, pixel_um)
     write_json(
         path_for(PathKind.RUN_METRICS_JSON, out),
         {
-            "anatomy_radius_binned": radius,
+            "anatomy_radius_um": radius_um,
+            "anatomy_radius_fullres_px": radius_px,
             "spatial_bin": spatial_bin,
             "n_cells": int(suite2p_ctx["n_cells"]),
             "output": path_for(PathKind.ANATOMY_CROP_PARAMS, "").as_posix(),

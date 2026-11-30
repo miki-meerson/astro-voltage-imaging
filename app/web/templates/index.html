@@ -4,12 +4,12 @@
 {% block body %}
 <div class="page-head">
   <div>
-    <h1>Experiments</h1>
+    <h1>2P experiments</h1>
     <p class="muted">Registered experiments and where each one is in the pipeline.</p>
   </div>
   <div class="toolbar">
     <a class="button {{ 'secondary' if favorites_only else '' }}" href="/">All</a>
-    <a class="button {{ '' if favorites_only else 'secondary' }}" href="/?favorites=1">Starred</a>
+    <a class="button {{ '' if favorites_only else 'secondary' }}" href="/?favorites=1">&#9733; Starred</a>
   </div>
 </div>
 
@@ -51,19 +51,19 @@
     <thead><tr><th></th><th>Experiment</th><th>Date</th><th>Mouse / FOV / z</th><th>Where it is</th><th>Validation</th><th class="num">Cells</th><th></th></tr></thead>
     <tbody>
       {% for e in experiments %}
-      <tr>
+      <tr{% if e.is_favorite %} class="favorite"{% endif %}>
         <td>
           <form method="post" action="/experiments/{{ e.id }}/favorite">
-            <input type="hidden" name="favorite" value="{{ 0 if e.is_favorite else 1 }}">
+            <input type="hidden" name="value" value="{{ 0 if e.is_favorite else 1 }}">
             <input type="hidden" name="next" value="{{ request.full_path }}">
-            <button class="secondary small" title="{{ 'Unstar' if e.is_favorite else 'Star' }}" aria-label="{{ 'Unstar experiment' if e.is_favorite else 'Star experiment' }}">{{ "&#9733;"|safe if e.is_favorite else "&#9734;"|safe }}</button>
+            <button class="star{{ ' on' if e.is_favorite }}" title="{{ 'Unstar' if e.is_favorite else 'Star' }}" aria-label="{{ 'Unstar experiment' if e.is_favorite else 'Star experiment' }}">{{ "&#9733;"|safe if e.is_favorite else "&#9734;"|safe }}</button>
           </form>
         </td>
-        <td><a href="/experiments/{{ e.id }}"><b>{{ e.canonical_id }}</b></a></td>
+        <td><a href="/experiments/{{ e.id }}"><b>{{ e.canonical_id }}</b></a>{% if e.is_control %} <span class="chip off" title="Marked as a control experiment">control</span>{% endif %}</td>
         <td>{{ e.recording_date }}</td>
         <td>{{ e.cage }} / {{ e.mouse_name }} / {{ e.behavior }} / {{ e.fov }} / z{{ e.z_plane }} x{{ e.zoom }}</td>
         <td>
-          <span class="chip">{{ stage_labels.get(e.workflow_stage, e.workflow_stage) }}</span>
+          <span class="chip stage-{{ e.workflow_stage }}">{{ stage_labels.get(e.workflow_stage, e.workflow_stage) }}</span>
           {% if e.job_status in ("running", "pending", "failed") %}
           <span class="chip {{ e.job_status }}">{{ e.job_status }}: {{ step_labels[e.job_step] if e.job_step in step_labels else e.job_step|title }}</span>
           {% elif e.job_status == "completed" %}<span class="chip completed">all steps completed</span>
@@ -77,6 +77,11 @@
             <details>
               <summary class="muted small">&hellip;</summary>
               <div class="toolbar" style="margin-top:6px">
+                <form method="post" action="/experiments/{{ e.id }}/control">
+                  <input type="hidden" name="value" value="{{ 0 if e.is_control else 1 }}">
+                  <input type="hidden" name="next" value="{{ request.full_path }}">
+                  <button class="secondary small">{{ "Unmark control" if e.is_control else "Mark as control" }}</button>
+                </form>
                 <form method="post" action="/experiments/{{ e.id }}/reset-data" onsubmit="return confirm('Delete app data, DB run records, cells, and runtime outputs for this experiment, but keep it in the app?');"><button class="danger small">Reset data</button></form>
                 <form method="post" action="/experiments/{{ e.id }}/remove" onsubmit="return confirm('Remove this experiment from the app and block future scans from re-adding it?');"><button class="danger small">Remove</button></form>
               </div>

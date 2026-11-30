@@ -94,81 +94,7 @@
   {% endif %}
 </section>
 
-{% if pb_review_available %}
-<section class="panel" id="preprocessing-review">
-  <div class="panel-head">
-    <div>
-      <h2>Corrected movie review</h2>
-      <p id="pb-review-summary" class="muted">Photobleaching corrected outputs from preprocessing.</p>
-    </div>
-  </div>
-  {% if pb_available %}
-  <div class="pb-review-grid">
-    {% for kind in ["astro", "neuron"] %}
-    <div class="movie-shell" data-movie-viewer="{{ kind }}">
-      <div class="panel-head">
-        <div>
-          <h3>{{ kind.title() }} movie</h3>
-          <p class="muted" data-movie-summary>Loading metadata...</p>
-        </div>
-        <span class="chip">{{ "GEVI sign flipped: bright = depolarization" if kind == "astro" else "Neuron" }}</span>
-      </div>
-      <div class="movie-stage">
-        <canvas class="movie-canvas" data-movie-canvas aria-label="{{ kind.title() }} photobleaching corrected movie"></canvas>
-        <div class="movie-message" data-movie-message>Loading movie...</div>
-      </div>
-      <div class="movie-controls">
-        <button class="secondary" type="button" data-movie-play>Play</button>
-        <input type="range" min="0" max="0" value="0" step="1" data-movie-scrub>
-        <input type="number" min="0" value="0" data-movie-frame-input>
-      </div>
-      <div class="toolbar">
-        <span class="chip" data-movie-readout>Frame 0 / 0</span>
-        <span class="muted" data-movie-load-state></span>
-      </div>
-    </div>
-    {% endfor %}
-  </div>
-  <div class="intensity-wrap">
-    <div class="panel-head">
-      <div>
-        <h3>Mean intensity</h3>
-        <p id="intensity-summary" class="muted">Loading corrected movie mean intensities...</p>
-      </div>
-    </div>
-    <div class="intensity-legend">
-      <span><i class="legend-line astro"></i>Astro</span>
-      <span><i class="legend-line neuron"></i>Neuron</span>
-    </div>
-    <canvas id="intensity-canvas" class="plot" style="height:360px"></canvas>
-    <div id="qc-metrics" class="qc-metrics"></div>
-  </div>
-  {% endif %}
-  <div class="intensity-wrap">
-    <div class="panel-head">
-      <div>
-        <h3>Photobleaching correction plots</h3>
-        <p class="muted">Saved QC plots from the completed photobleaching correction step.</p>
-      </div>
-    </div>
-    <div class="pb-plot-grid">
-      {% for plot in pb_qc_plots %}
-      <div class="pb-plot">
-        <div class="panel-head">
-          <h3>{{ plot.label }}</h3>
-          {% if plot.available %}<a class="button secondary small" href="/experiments/{{ exp.id }}/preprocessing/photobleaching-qc/{{ plot.kind }}.png">Open full size</a>{% endif %}
-        </div>
-        {% if plot.available %}
-        <img src="/experiments/{{ exp.id }}/preprocessing/photobleaching-qc/{{ plot.kind }}.png" alt="{{ plot.label }} photobleaching correction QC plot" loading="lazy">
-        {% else %}
-        <p class="muted">QC plot is not available yet.</p>
-        {% endif %}
-      </div>
-      {% endfor %}
-    </div>
-  </div>
-</section>
-{% endif %}
+{% include "_corrected_movie_review.html" %}
 </div>
 
 <div id="pre-tab-roi" hidden>
@@ -206,6 +132,7 @@
       <button type="button" class="secondary" id="rg-confirm" title="Merge each group into one ROI in the Suite2p result, as the Suite2p GUI's merge does (the files as they are now are kept in a backup folder; it can be undone)" hidden>Confirm groups (merge)</button>
       <button type="button" class="secondary" id="rg-undo" title="Put the Suite2p result back as it was before the groups were merged" hidden>Undo merge</button>
       <label class="field">Group <select id="rg-group" style="width:auto" disabled></select></label>
+      <label class="field"><input type="checkbox" id="rg-skip" disabled> Leave out of the merge</label>
     </div>
   </div>
   <p class="muted small">ROIs with alike traces may be parts of one cell. Members correlate at least the chosen value on average.</p>

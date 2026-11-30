@@ -5,6 +5,7 @@ from pathlib import Path
 import sqlite3
 
 from app.settings import Settings
+from utils import globals_utils as g
 
 
 class ClosingConnection(sqlite3.Connection):
@@ -29,6 +30,10 @@ def migrate(settings: Settings) -> None:
     with connect(settings) as conn:
         conn.execute("PRAGMA journal_mode = WAL")
         conn.executescript(Path(__file__).with_name("schema.sql").read_text(encoding="utf-8"))
+        if "is_control" not in {row["name"] for row in conn.execute("PRAGMA table_info(experiments)")}:  # the control mark: an experiment made before it is not a control
+            conn.execute("ALTER TABLE experiments ADD COLUMN is_control INTEGER NOT NULL DEFAULT 0")
+        if "kind" not in {row["name"] for row in conn.execute("PRAGMA table_info(experiments)")}:  # the type of experiment: every experiment made before the 1P type is a two-photon one
+            conn.execute(f"ALTER TABLE experiments ADD COLUMN kind TEXT NOT NULL DEFAULT '{g.KIND_TWO_PHOTON}'")
         max_run_id = conn.execute("SELECT COALESCE(MAX(id), 0) AS max_id FROM analysis_runs").fetchone()["max_id"]
         conn.execute(
             "UPDATE run_id_sequence SET next_id=MAX(next_id, ?) WHERE id=1",

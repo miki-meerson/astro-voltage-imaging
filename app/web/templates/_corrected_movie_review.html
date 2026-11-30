@@ -1,0 +1,77 @@
+{# The review of the corrected movie(s) (`show_intensity` false leaves out the mean-intensity plot): the movie viewer (`movie_kinds`: [{kind, title, note}], one per movie), the mean intensity and the saved photobleaching plots (`pb_qc_plots`: [{label, available, url}]). Shared by the two-photon and the 1P preprocessing pages; preprocessing_pb.js draws it. #}
+{% if pb_review_available %}
+<section class="panel" id="preprocessing-review">
+  <div class="panel-head">
+    <div>
+      <h2>Corrected movie review</h2>
+      <p id="pb-review-summary" class="muted">Photobleaching corrected outputs from preprocessing.</p>
+    </div>
+  </div>
+  {% if pb_available %}
+  <div class="pb-review-grid">
+    {% for movie in movie_kinds %}
+    <div class="movie-shell" data-movie-viewer="{{ movie.kind }}">
+      <div class="panel-head">
+        <div>
+          <h3>{{ movie.title }} movie</h3>
+          <p class="muted" data-movie-summary>Loading metadata...</p>
+        </div>
+        <span class="chip">{{ movie.note }}</span>
+      </div>
+      <div class="movie-stage">
+        <canvas class="movie-canvas" data-movie-canvas aria-label="{{ movie.title }} photobleaching corrected movie"></canvas>
+        <div class="movie-message" data-movie-message>Loading movie...</div>
+      </div>
+      <div class="movie-controls">
+        <button class="secondary" type="button" data-movie-play>Play</button>
+        <input type="range" min="0" max="0" value="0" step="1" data-movie-scrub>
+        <input type="number" min="0" value="0" data-movie-frame-input>
+      </div>
+      <div class="toolbar">
+        <span class="chip" data-movie-readout>Frame 0 / 0</span>
+        <span class="muted" data-movie-load-state></span>
+      </div>
+    </div>
+    {% endfor %}
+  </div>
+  {% if show_intensity|default(true) %}
+  <div class="intensity-wrap">
+    <div class="panel-head">
+      <div>
+        <h3>Mean intensity</h3>
+        <p id="intensity-summary" class="muted">Loading corrected movie mean intensities...</p>
+      </div>
+    </div>
+    <div class="intensity-legend">
+      {% for movie in movie_kinds %}<span><i class="legend-line {{ movie.kind }}"></i>{{ movie.title }}</span>{% endfor %}
+    </div>
+    <canvas id="intensity-canvas" class="plot" style="height:360px"></canvas>
+    <div id="qc-metrics" class="qc-metrics"></div>
+  </div>
+  {% endif %}
+  {% endif %}
+  <div class="intensity-wrap">
+    <div class="panel-head">
+      <div>
+        <h3>Photobleaching correction plots</h3>
+        <p class="muted">Saved QC plots from the completed photobleaching correction step.</p>
+      </div>
+    </div>
+    <div class="pb-plot-grid">
+      {% for plot in pb_qc_plots %}
+      <div class="pb-plot">
+        <div class="panel-head">
+          <h3>{{ plot.label }}</h3>
+          {% if plot.available %}<a class="button secondary small" href="{{ plot.url }}">Open full size</a>{% endif %}
+        </div>
+        {% if plot.available %}
+        <img src="{{ plot.url }}" alt="{{ plot.label }} photobleaching correction QC plot" loading="lazy">
+        {% else %}
+        <p class="muted">QC plot is not available yet.</p>
+        {% endif %}
+      </div>
+      {% endfor %}
+    </div>
+  </div>
+</section>
+{% endif %}

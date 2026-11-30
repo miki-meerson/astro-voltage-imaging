@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from app.db.core import connect, rows, tx
+from app.db.experiment_repository import STAGE_PREPROCESSING_RUNNING
 from app.settings import Settings
 
 ACTIVE_RUN_STATUSES = ("pending", "queued", "running")
@@ -122,12 +123,12 @@ def reset_for_rerun(settings: Settings, experiment_id: int, run_id: int, paramet
         conn.execute(
             """
             UPDATE experiments
-            SET workflow_stage='preprocessing_running',
+            SET workflow_stage=?,
                 preprocessing_review_state='unreviewed',
                 updated_at=CURRENT_TIMESTAMP
             WHERE id=?
             """,
-            (experiment_id,),
+            (STAGE_PREPROCESSING_RUNNING, experiment_id),
         )
         for step_name, status in step_statuses:
             conn.execute(

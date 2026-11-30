@@ -8,8 +8,9 @@ from flask.blueprints import BlueprintSetupState
 
 from app.db.experiment_repository import experiment_source_path
 from app.services import polarity
-from app.services.movies import movie_chunk, movie_info, pb_movie_path
-from utils.movie_utils import read_frame_rate, read_pixel_size_um
+from app.services.movies import first_frame, movie_chunk, movie_info, pb_movie_path
+from utils import globals_utils as g
+from utils.movie_utils import read_frame_rate, read_onep_parameters, read_pixel_size_um
 
 
 class _FlatSetupState(BlueprintSetupState):
@@ -66,38 +67,43 @@ def pixel_size_context() -> dict:
 
 
 def _movie_of(experiment_id: int):
-    """(movie file, frame rate, flip the sign, error response) of ?kind= of the experiment; the error response is None when all is well."""
+    """(movie file, frame rate, flip the sign, the frame the movie starts at, error response) of ?kind= of the experiment; the error response is None when all is well."""
     kind = request.args.get("kind", "astro")
     source_path = experiment_source_path(get_settings(), experiment_id)
     if source_path is None:
-        return None, None, None, (jsonify({"available": False, "error": "Experiment not found.", "message": "Experiment not found."}), 404)
+        return None, None, None, None, (jsonify({"available": False, "error": "Experiment not found.", "message": "Experiment not found."}), 404)
     path = pb_movie_path(source_path, kind)
     if path is None:
-        return None, None, None, (jsonify({"available": False, "error": "Unknown movie type.", "message": "Unknown movie type."}), 400)
+        return None, None, None, None, (jsonify({"available": False, "error": "Unknown movie type.", "message": "Unknown movie type."}), 400)
     if not path.exists():
         message = f"{path.name} was not found. The photobleaching correction step writes it: rerun that step for this experiment."
-        return None, None, None, (jsonify({"available": False, "error": message, "message": message}), 404)
-    return path, read_frame_rate(source_path), polarity.flip_for_kind(kind), None
+        return None, None, None, None, (jsonify({"available": False, "error": message, "message": message}), 404)
+    try:
+        first = first_frame(source_path, kind)
+    except FileNotFoundError as exc:
+        return None, None, None, None, (jsonify({"available": False, "error": str(exc), "message": str(exc)}), 404)
+    fps = read_onep_parameters(source_path)["fps"] if kind in (g.ONEP_MOVIE_KIND, g.ONEP_TRIM_KIND) else read_frame_rate(source_path)  # a 1P experiment's frame rate is a float: at 500 fps the integer drifts
+    return path, fps, polarity.flip_for_kind(kind), first, None
 
 
 def movie_meta_response(experiment_id: int):
     """JSON description of a corrected movie (?kind=astro|neuron): size, frame count, frame rate, contrast and the number of frames per chunk."""
-    path, fps, flip, error = _movie_of(experiment_id)
+    path, fps, flip, first, error = _movie_of(experiment_id)
     if error:
         return error
     try:
-        return jsonify(movie_info(path, fps, flip))
+        return jsonify(movie_info(path, fps, flip, first))
     except (ValueError, OSError) as exc:
         return jsonify({"available": False, "message": str(exc)}), 400
 
 
 def movie_chunk_response(experiment_id: int):
     """One chunk of frames of a corrected movie (?kind, ?chunk) as raw 8-bit values: the page plays the movie by asking for chunk after chunk."""
-    path, fps, flip, error = _movie_of(experiment_id)
+    path, fps, flip, first, error = _movie_of(experiment_id)
     if error:
         return error
     try:
-        data = movie_chunk(path, fps, flip, request.args.get("chunk", 0, type=int))
+        data = movie_chunk(path, fps, flip, request.args.get("chunk", 0, type=int), first)
     except (ValueError, OSError) as exc:
         return jsonify({"error": str(exc)}), 400
     return send_file(BytesIO(data), mimetype="application/octet-stream", max_age=3600)

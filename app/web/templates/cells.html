@@ -75,14 +75,42 @@
     </div>
 
     <div class="cell-tabs" id="cell-tabs">
-      {% if not pooled %}<button type="button" data-tab="movie">Movie &amp; components</button>{% endif %}
-      <button type="button" data-tab="clusters">Clusters</button>
+      <button type="button" data-tab="clusters">Clusters &amp; movie</button>
       <button type="button" data-tab="motion">Motion</button>
       {% if not pooled %}<button type="button" data-tab="spikes">Spikes</button>{% endif %}
     </div>
 
+
+    <section class="tab-pane" data-pane="clusters" hidden>
+      <div class="toolbar">
+        <label class="field">Result type
+          <select id="cluster-type"><option value="">All result types</option>{% for card in cards %}<option value="{{ card.result_type }}">{{ card.title }}</option>{% endfor %}</select>
+        </label>
+      </div>
+      <div class="results">
+        {% for card in cards %}
+        <div class="card{% if card.n_significant %} sig{% endif %}" data-result="{{ card.result_type }}">
+          <div class="card-head">
+            <b>{{ card.title }}</b>
+            <span class="chip {{ 'completed' if card.n_significant else 'off' }}">{% if card.n_significant %}{{ card.n_significant }} significant cluster{{ "s" if card.n_significant > 1 }}{% else %}no significant cluster{% endif %}</span>
+          </div>
+          <img class="map" src="{{ map_base }}{{ card.result_type }}&run={{ sta_run.id }}" alt="Mean image of cell {{ selected.cell }} with the clusters of {{ card.title }}">
+          <canvas class="result-plot" data-card="{{ loop.index0 }}"></canvas>
+          <div class="cluster-list">
+            {% for cluster in card.clusters %}
+            <div class="cluster-row"><span class="sign {{ 'dep' if cluster.polarity == 'depolarizing' else 'hyper' }}">{{ cluster.polarity }}</span> {{ "%+.2f"|format(cluster.first_rel / card.fps) }} &hellip; {{ "%+.2f"|format(cluster.last_rel / card.fps) }} s &middot; p {{ cluster.p|pval }} &middot; {{ cluster.area_um2|round|int }} &micro;m&sup2;</div>
+            {% else %}
+            <div class="cluster-row">{{ card.n_peaks }} spikes &middot; no significant cluster</div>
+            {% endfor %}
+          </div>
+        </div>
+        {% endfor %}
+      </div>
+      {% if pooled %}<p class="muted small">A pooled hypothesis tests the spikes of all cells together: one result for the whole experiment, so there is no cell outline, no movie and no single spike trace.</p>{% endif %}
+    </section>
+
     {% if not pooled %}
-    <section class="tab-pane" data-pane="movie" hidden>
+    <section class="tab-pane" data-pane="clusters" hidden>
       <div class="toolbar">
         <div class="seg" id="cell-source">
           <button type="button" data-src="sta" class="on">STA movie</button>
@@ -210,34 +238,6 @@
       </section>
     </section>
     {% endif %}
-
-    <section class="tab-pane" data-pane="clusters" hidden>
-      <div class="toolbar">
-        <label class="field">Result type
-          <select id="cluster-type"><option value="">All result types</option>{% for card in cards %}<option value="{{ card.result_type }}">{{ card.title }}</option>{% endfor %}</select>
-        </label>
-      </div>
-      <div class="results">
-        {% for card in cards %}
-        <div class="card{% if card.n_significant %} sig{% endif %}" data-result="{{ card.result_type }}">
-          <div class="card-head">
-            <b>{{ card.title }}</b>
-            <span class="chip {{ 'completed' if card.n_significant else 'off' }}">{% if card.n_significant %}{{ card.n_significant }} significant cluster{{ "s" if card.n_significant > 1 }}{% else %}no significant cluster{% endif %}</span>
-          </div>
-          <img class="map" src="{{ map_base }}{{ card.result_type }}&run={{ sta_run.id }}" alt="Mean image of cell {{ selected.cell }} with the clusters of {{ card.title }}">
-          <canvas class="result-plot" data-card="{{ loop.index0 }}"></canvas>
-          <div class="cluster-list">
-            {% for cluster in card.clusters %}
-            <div class="cluster-row"><span class="sign {{ 'dep' if cluster.polarity == 'depolarizing' else 'hyper' }}">{{ cluster.polarity }}</span> {{ "%+.2f"|format(cluster.first_rel / card.fps) }} &hellip; {{ "%+.2f"|format(cluster.last_rel / card.fps) }} s &middot; p {{ cluster.p|pval }} &middot; {{ cluster.area_um2|round|int }} &micro;m&sup2;</div>
-            {% else %}
-            <div class="cluster-row">{{ card.n_peaks }} spikes &middot; no significant cluster</div>
-            {% endfor %}
-          </div>
-        </div>
-        {% endfor %}
-      </div>
-      {% if pooled %}<p class="muted small">A pooled hypothesis tests the spikes of all cells together: one result for the whole experiment, so there is no cell outline, no movie and no single spike trace.</p>{% endif %}
-    </section>
 
     <section class="tab-pane" data-pane="motion" hidden>
       {% if motion %}

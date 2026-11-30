@@ -1,0 +1,142 @@
+{% extends "onep_workspace.html" %}
+{% set tab = "preprocessing" %}
+{% block tab %}
+<script type="application/json" id="page-data">{{ {"onepId": exp.id, "expId": exp.id, "movieBase": "/onep/" ~ exp.id}|tojson }}</script>
+{% if notice == "started" %}<div class="callout">Preprocessing was submitted to the cluster.</div>{% elif notice == "confirmed" %}<div class="callout">Preprocessing confirmed: the experiment is ready for analysis.</div>{% endif %}
+{% if report.warning %}<div class="callout warn">{{ report.warning }}</div>{% endif %}
+
+<div class="grid-3">
+  <section class="panel">
+    <h3>1 Preprocessing</h3>
+    <p class="muted small">Runs on the cluster step by step: motion correction, photobleaching correction, laser sync.</p>
+    <p><span class="chip {{ exp.preprocessing_review_state }}">{{ exp.preprocessing_review_state }}</span></p>
+    <div class="toolbar">
+      {% if missing_steps and not active %}
+      <form method="post" action="/onep/{{ exp.id }}/run" class="toolbar">
+        <select name="pw_rigid" aria-label="Motion correction mode" title="Rigid: one shift per frame. Non-rigid: the field is cut into patches that each move by their own shift, for tissue that deforms.">
+          <option value="0"{% if not default_pw_rigid %} selected{% endif %}>Rigid motion correction</option>
+          <option value="1"{% if default_pw_rigid %} selected{% endif %}>Non-rigid (patches) motion correction</option>
+        </select>
+        <button>{% if missing_steps|length == 3 %}Run preprocessing{% else %}Run the missing steps{% endif %}</button>
+      </form>
+      {% endif %}
+      {% if exp.workflow_stage == "preprocessing_review" %}
+      <form method="post" action="/onep/{{ exp.id }}/confirm"><button>Confirm preprocessing</button></form>
+      {% endif %}
+    </div>
+  </section>
+  <section class="panel">
+    <h3>2 Laser waveform</h3>
+    <p class="muted small">Synced to the movie by the laser sync step: {% if report.laser.source == "matlab_file" %}from the MATLAB file next to the experiment{% elif report.laser.source == "thorsync" %}from the ThorSync channel {{ report.laser.channel }}{% else %}no laser waveform found{% endif %}.</p>
+    <p><span class="chip {{ 'completed' if qc.laser else 'pending' }}">{{ "synced" if qc.laser else "not synced yet" }}</span></p>
+  </section>
+  <section class="panel">
+    <h3>3 Next</h3>
+    {% if exp.workflow_stage == "analysis_ready" %}
+    <p class="muted small">The preprocessing is confirmed: the experiment is ready for analysis.</p>
+    {% else %}
+    <p class="muted small">Ready for analysis after the preprocessing is confirmed.</p>
+    {% endif %}
+  </section>
+</div>
+
+<section class="panel">
+  <h2>Preprocessing steps</h2>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Step</th><th>Status</th><th>Output</th><th>Slurm job</th><th>Log</th><th></th></tr></thead>
+      <tbody>
+        {% for step in steps %}
+        <tr>
+          <td>{{ step.label }}</td>
+          <td><span class="chip {{ step.status|replace(" ", "_") }}">{{ step.status }}</span></td>
+          <td>{% if step.done %}<span class="chip completed">in the folder</span>{% else %}<span class="muted">missing</span>{% endif %}</td>
+          <td>{{ step.job_id }}</td>
+          <td><button type="button" class="secondary small" data-step-log="{{ step.name }}">Show log</button><pre class="step-log" data-log-for="{{ step.name }}" hidden></pre></td>
+          <td>
+            {% if not active and step.optional %}
+            {% if qc.laser %}
+            <form method="post" action="/onep/{{ exp.id }}/run"{% if step.done %} onsubmit="return confirm('Trim again? The trimmed laser waveform is replaced.');"{% endif %} class="toolbar">
+              <input type="hidden" name="step" value="{{ step.name }}">
+              <input type="number" name="trim_frames" min="1" step="1" required placeholder="frames" style="max-width:110px" aria-label="Frames to cut from the start" title="How many frames to leave out at the start of the movie; the laser waveform is cut with them (the movie file itself is not changed)">
+              <button class="secondary small">{% if step.done %}Trim again{% else %}Trim{% endif %}</button>
+            </form>
+            {% else %}<span class="muted small">after the laser sync</span>{% endif %}
+            {% elif not active %}
+            <form method="post" action="/onep/{{ exp.id }}/run" class="toolbar" onsubmit="return confirm('Run this step and every step after it again? Their files in the experiment folder are replaced{% if trimmed %}, and the trimmed laser waveform made from them is deleted{% endif %}.');">
+              <input type="hidden" name="step" value="{{ step.name }}">
+              {% if step.name == "motion_correction_1p" %}
+              <select name="pw_rigid" aria-label="Motion correction mode" title="Rigid: one shift per frame. Non-rigid: the field is cut into patches that each move by their own shift, for tissue that deforms.">
+                <option value="0"{% if not default_pw_rigid %} selected{% endif %}>Rigid</option>
+                <option value="1"{% if default_pw_rigid %} selected{% endif %}>Non-rigid (patches)</option>
+              </select>
+              {% elif step.name == "laser_sync" %}
+              <select name="laser_choice" aria-label="Laser waveform" title="Auto: the laser ThorSync recorded, else the MATLAB waveform. MATLAB waveform: the LaserWaveform file started at the DAQ trigger.">
+                <option value="auto"{% if not qc.laser or qc.laser.laser_choice != "matlab" %} selected{% endif %}>Auto</option>
+                <option value="matlab"{% if qc.laser and qc.laser.laser_choice == "matlab" %} selected{% endif %}>MATLAB waveform</option>
+              </select>
+              <input type="number" name="laser_offset_seconds" step="any" value="{{ qc.laser.laser_offset_seconds if qc.laser and qc.laser.laser_offset_seconds is defined else 0 }}" style="max-width:110px" aria-label="Laser offset in seconds" title="Move the laser later (+) or earlier (-) on the movie by this many seconds; 0 keeps the trigger alignment">
+              {% elif step.name == "photobleaching_correction_1p" %}
+              <input type="number" name="trimmed" min="0" step="1" value="{{ default_trimmed }}" style="max-width:110px" aria-label="Trimmed frames" title="Frames cut from the start of the movie before the photobleaching fit">
+              {% endif %}
+              <button class="secondary small" title="Run this step and every step after it">{% if step.done %}Run again from here{% else %}Run from here{% endif %}</button>
+            </form>
+            {% endif %}
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>
+
+{% include "_corrected_movie_review.html" %}
+
+<section class="panel" id="onep-qc">
+  <h2>Quality</h2>
+  <div class="grid-3">
+    <div>
+      <h3>Motion correction</h3>
+      {% if qc.motion %}<p class="small">mean shift {{ "%.2f"|format(qc.motion.mean_xy_shift) }} px, largest {{ "%.2f"|format(qc.motion.max_shift) }} px, spread {{ "%.2f"|format(qc.motion.std_shift) }} px</p>{% else %}<p class="muted small">Not done yet.</p>{% endif %}
+    </div>
+    <div>
+      <h3>Photobleaching</h3>
+      {% if qc.photobleaching %}<p class="small">{% for label, key, fmt in [("decay time (s)", "bleach_tau", "%.0f"), ("fit R&sup2;", "bleach_r2", "%.3f"), ("residual slope", "residual_slope_post_correction", "%.2g"), ("frames trimmed", "trimmed", "%d")] if qc.photobleaching[key] is defined %}{{ label|safe }} {{ fmt|format(qc.photobleaching[key]) }}{% if not loop.last %}, {% endif %}{% endfor %}</p>{% else %}<p class="muted small">Not done yet.</p>{% endif %}
+    </div>
+    <div>
+      <h3>Laser sync</h3>
+      {% if qc.laser %}<p class="small">{{ qc.laser.laser_source }}; frames placed by {{ qc.laser.alignment_source }}; {{ qc.laser.n_laser_epochs }} laser epochs{% if qc.laser.laser_offset_seconds %}, moved {{ "%+g"|format(qc.laser.laser_offset_seconds) }} s by hand{% endif %}; {{ "%.3f"|format(qc.laser.fps_measured) }} fps measured, {{ "%.3f"|format(qc.laser.fps_xml) }} in the XML</p>{% else %}<p class="muted small">Not done yet.</p>{% endif %}
+      {% if qc.trim %}<p class="small">Trimmed: the first {{ qc.trim.trim_frames }} frames are cut; {{ qc.trim.n_frames }} frames and {{ qc.trim.n_laser_epochs }} laser epochs are left.</p>{% endif %}
+    </div>
+  </div>
+</section>
+
+<section class="panel" id="onep-laser">
+  <div class="panel-head">
+    <div><h2>Laser and movie</h2><p id="laser-summary" class="muted">Loading...</p></div>
+    {% if trimmed %}<label class="field">Show <select id="laser-view" style="width:auto"><option value="1" selected>the trimmed movie ({{ qc.trim.n_frames }} frames)</option><option value="">the whole movie</option></select></label>{% endif %}
+  </div>
+  {% if not active %}
+  <div class="toolbar" id="laser-align" hidden>
+    <button type="button" class="secondary small" data-nudge="-10" title="10 frames earlier" aria-label="Laser 10 frames earlier">&#171;</button>
+    <button type="button" class="secondary small" data-nudge="-1" title="One frame earlier" aria-label="Laser one frame earlier">&#8249;</button>
+    <input type="range" id="laser-shift" step="1" value="0" style="flex:1;min-width:160px" aria-label="Move the laser, in frames">
+    <button type="button" class="secondary small" data-nudge="1" title="One frame later" aria-label="Laser one frame later">&#8250;</button>
+    <button type="button" class="secondary small" data-nudge="10" title="10 frames later" aria-label="Laser 10 frames later">&#187;</button>
+    <span id="laser-shift-text" class="small"></span>
+    <button type="button" class="small" id="laser-apply" disabled title="Rerun the laser sync with this offset">Apply</button>
+    <button type="button" class="secondary small" id="laser-reset" title="Back to the saved alignment">Reset</button>
+  </div>
+  {% endif %}
+  <canvas id="laser-plot" tabindex="0"></canvas>
+</section>
+
+{% include "_experiment_notes.html" %}
+{% endblock %}
+{% block scripts %}
+{% if pb_available %}<script src="{{ url_for('static', filename='js/preprocessing_pb.js') }}"></script>{% endif %}
+<script src="{{ url_for('static', filename='js/plot_canvas.js') }}"></script>
+<script src="{{ url_for('static', filename='js/time_axis.js') }}"></script>
+<script src="{{ url_for('static', filename='js/plot_view.js') }}"></script>
+<script src="{{ url_for('static', filename='js/onep.js') }}"></script>
+{% endblock %}

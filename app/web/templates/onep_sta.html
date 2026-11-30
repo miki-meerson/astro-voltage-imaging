@@ -1,0 +1,96 @@
+{% extends "onep_workspace.html" %}
+{% set tab = "sta" %}
+{% block tab %}
+<script type="application/json" id="page-data">{{ {"onepId": exp.id}|tojson }}</script>
+{% if notice == "started" %}<div class="callout">The STA was submitted to the cluster.</div>{% endif %}
+
+<section class="panel">
+  <h2>Stimuli</h2>
+  {% if plan_error %}
+  <p class="muted">{{ plan_error }}</p>
+  {% else %}
+  <p class="muted small">{{ plan.n_stims }} laser epochs from {% if plan.trimmed %}the trimmed movie (the first {{ plan.first_frame }} frames are left out){% else %}the whole movie{% endif %}, grouped by their duration (to the millisecond). A window starts {{ plan.settings.pre_seconds }} s before a stim and ends where the window of the next stim starts, so windows never overlap; the windows of a group have the usual length of its stims.</p>
+  {% for skipped in plan.skipped %}<p class="callout warn small">An epoch at {{ skipped.start_s }} s is left out: {{ skipped.reason }}.</p>{% endfor %}
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Group</th><th>Duration (ms)</th><th>Stims</th><th>Analog level</th><th>First stim (s)</th><th>Time between (s)</th><th>Window (s before / after)</th><th>Used</th><th>Left out</th></tr></thead>
+      <tbody>
+        {% for row in plan.groups %}
+        <tr>
+          <td>{{ row.group }}</td><td>{{ row.duration_ms }}</td><td>{{ row.n_stims }}</td>
+          <td>{% if row.analog_min is none %}&ndash;{% elif row.analog_min == row.analog_max %}{{ row.analog_min }}{% else %}{{ row.analog_min }} &ndash; {{ row.analog_max }}{% endif %}</td>
+          <td>{{ row.first_onset_s }}</td><td>{{ row.gap_s if row.gap_s is not none else "" }}</td><td>{{ row.pre_seconds }} / {{ row.post_seconds }}</td>
+          <td>{{ row.n_used }}</td>
+          <td>{% for d in row.dropped %}<span class="muted small" title="{{ d.reason }}">stim at {{ d.start_s }} s: {{ d.reason }}</span>{% if not loop.last %}<br>{% endif %}{% endfor %}</td>
+        </tr>
+        {% else %}
+        <tr><td colspan="9" class="muted">The laser waveform has no epoch to trigger on.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% endif %}
+</section>
+
+<section class="panel">
+  <h2>Stim-triggered average</h2>
+  <p class="muted small">dF/F = (F &minus; F0) / F0, with F0 the mean of the pixel over the frames before the first stim of the movie. The windows of a group are averaged, binned in time and smoothed in space. It is made twice: from the photobleaching-corrected movie, and with the background regressed out of every pixel (the darkest pixels of the mean image give the background trace; every pixel loses its own multiple of it).</p>
+  {% if plan %}
+  <form method="post" action="/onep/{{ exp.id }}/sta/run" class="toolbar">
+    <label class="field" title="How much of the time before a stim is in a window (F0 is not taken from it)">Shown before a stim (s) <input type="number" name="pre_seconds" id="sta-pre" value="{{ plan.settings.pre_seconds }}" min="0.01" step="0.05" style="width:6em"></label>
+    <label class="field" title="Where a window ends, in seconds from the stim start: empty = where the next window starts; a negative value such as -0.2 ends before the stim, so the average does not include it">Window ends (s from stim start) <input type="number" name="end_seconds" value="{{ plan.settings.end_seconds if plan.settings.end_seconds is not none else '' }}" step="0.05" placeholder="next stim" style="width:7em"></label>
+    <label class="field">Time bin (ms) <input type="number" name="bin_ms" value="{{ plan.settings.bin_ms }}" min="1" step="1" style="width:6em"></label>
+    <label class="field">Smoothing (px) <input type="number" name="smooth_px" value="{{ plan.settings.smooth_px }}" min="0" step="0.5" style="width:6em"></label>
+    <label class="field" title="A polynomial of this order is fitted to every pixel over the whole movie and taken out (0: none)">Trend removed (order) <input type="number" name="detrend_order" value="{{ plan.settings.detrend_order }}" min="0" max="6" step="1" style="width:5em"></label>
+    <label class="field">Background: darkest (%) <input type="number" name="background_percent" value="{{ plan.settings.background_percent }}" min="1" max="99" step="1" style="width:6em"></label>
+    {% if not active %}<button>{% if result_run %}Run again{% else %}Run the STA{% endif %}</button>{% endif %}
+  </form>
+  {% endif %}
+  {% if run %}
+  <p class="muted small">Newest run: <a href="/onep/{{ exp.id }}/runs/{{ run.id }}">{{ run.id }}</a> <span class="chip {{ run.status }}">{{ run.status }}</span>{% if result_run and result_run.id != run.id %}; the results below are from run {{ result_run.id }}{% endif %}</p>
+  {% endif %}
+</section>
+
+{% if summary %}
+<section class="panel" id="sta-result">
+  <div class="panel-head">
+    <div>
+      <h2>Result of run {{ result_run.id }}</h2>
+      <p id="sta-summary" class="muted">{{ summary.n_stims }} stims; F0: the {{ summary.baseline_seconds }} s before the first stim; {{ summary.settings.pre_seconds }} s shown before a stim{% if summary.settings.end_seconds is not none %}, up to {{ summary.settings.end_seconds }} s from its start{% endif %}, {{ summary.settings.bin_ms }} ms bins, {{ summary.settings.smooth_px }} px smoothing, background: the darkest {{ summary.settings.background_percent }}% ({{ summary.background.n_pixels }} pixels){% if summary.trimmed %}; the trimmed movie{% endif %}.</p>
+    </div>
+    <label class="field">Group
+      <select id="sta-group" style="width:auto">
+        {% for grp in summary.groups if grp.n_used %}<option value="{{ grp.group }}">{{ grp.group }}: {{ grp.duration_ms }} ms, {{ grp.n_used }} of {{ grp.n_stims }} stims</option>{% endfor %}
+      </select>
+    </label>
+  </div>
+  <div class="sta-pair">
+    <div><h3>Photobleaching corrected</h3><canvas id="sta-pb" class="sta-movie"></canvas></div>
+    <div><h3>Background regressed out</h3><canvas id="sta-reg" class="sta-movie"></canvas></div>
+  </div>
+  <div class="movie-controls">
+    <button class="secondary" type="button" id="sta-play">Play</button>
+    <input type="range" min="0" max="0" value="0" step="1" id="sta-scrub">
+    <span class="chip" id="sta-readout">&nbsp;</span>
+    <canvas id="sta-bar" class="sta-bar"></canvas>
+  </div>
+  <canvas id="sta-course"></canvas>
+</section>
+
+<section class="panel" id="sta-background">
+  <details>
+    <summary><h2 style="display:inline">Background</h2></summary>
+    <p id="sta-bg-summary" class="muted">Loading...</p>
+    <div class="sta-pair">
+      <div><canvas id="sta-bg-image" class="sta-movie"></canvas></div>
+      <div><canvas id="sta-bg-trace"></canvas></div>
+    </div>
+  </details>
+</section>
+{% endif %}
+{% endblock %}
+{% block scripts %}
+<script src="{{ url_for('static', filename='js/plot_canvas.js') }}"></script>
+<script src="{{ url_for('static', filename='js/time_axis.js') }}"></script>
+<script src="{{ url_for('static', filename='js/onep_sta.js') }}"></script>
+{% endblock %}

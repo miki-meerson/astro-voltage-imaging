@@ -14,16 +14,27 @@ from utils.paths_utils import PathKind, path_for
 
 
 PREPROCESSING_STEPS = ("split_2ch", "motion_correction", "photobleaching_correction")
+ONEP_PREPROCESSING_STEPS = (g.ONEP_STEP_MOTION, g.ONEP_STEP_PHOTOBLEACHING, g.ONEP_STEP_LASER)  # the steps of a 1P experiment (app/services/onep.py), which run on the same machinery
+ONEP_OPTIONAL_STEPS = (g.ONEP_STEP_TRIM,)  # the steps after them that a 1P experiment does not need, started by hand
 STEP_LABELS = {
     "split_2ch": "Split 2 Channels",
     "motion_correction": "Motion Correction",
     "photobleaching_correction": "Photobleaching Correction",
+    g.ONEP_STEP_MOTION: "Motion Correction",
+    g.ONEP_STEP_PHOTOBLEACHING: "Photobleaching Correction",
+    g.ONEP_STEP_LASER: "Laser Sync",
+    g.ONEP_STEP_TRIM: "Trim Start",
 }
 RUNNER_SCRIPTS = {
     "split_2ch": "run_split_2ch.sh",
     "motion_correction": "run_motion_correction.sh",
     "photobleaching_correction": "run_photobleaching_correction.sh",
+    g.ONEP_STEP_MOTION: "run_motion_correction_1p.sh",
+    g.ONEP_STEP_PHOTOBLEACHING: "run_photobleaching_correction_1p.sh",
+    g.ONEP_STEP_LASER: "run_laser_sync.sh",
+    g.ONEP_STEP_TRIM: "run_trim_start.sh",
 }
+KNOWN_STEPS = PREPROCESSING_STEPS + ONEP_PREPROCESSING_STEPS + ONEP_OPTIONAL_STEPS  # every step a preprocessing run can have
 
 
 def default_preprocessing_params(settings: Settings, source_path: str | Path) -> dict:
@@ -69,7 +80,7 @@ def save_state(out: Path, state: dict) -> None:
 
 def initialize_preprocessing_run(settings: Settings, run: dict, out: Path) -> dict:
     params = {**default_preprocessing_params(settings, run["source_path"]), **json.loads(run["parameters_json"])}
-    steps = [step for step in params.get("steps", PREPROCESSING_STEPS) if step in PREPROCESSING_STEPS]
+    steps = [step for step in params.get("steps", PREPROCESSING_STEPS) if step in KNOWN_STEPS]
     if not steps:
         raise ValueError("No preprocessing steps were selected.")
     params_path = write_params_file(settings, run, out, params)
@@ -138,7 +149,7 @@ def _apply_step_rerun_params(state: dict, extra_params: dict | None) -> dict:
 
 
 def rerun_preprocessing_step(settings: Settings, experiment_id: int, step_name: str, extra_params: dict | None = None) -> dict:
-    if step_name not in PREPROCESSING_STEPS:
+    if step_name not in KNOWN_STEPS:
         raise ValueError(f"Unknown preprocessing step: {step_name}")
     run = run_repository.latest_run(settings, experiment_id, g.PREPROCESSING_STEP, status=None)
     if run is None:

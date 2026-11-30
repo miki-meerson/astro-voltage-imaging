@@ -1,0 +1,27 @@
+{% extends "base.html" %}
+{% block body %}
+<div class="page-head">
+  <div>
+    <h1>Browse folders (1P)</h1>
+    <p class="path">{{ current or "Choose a data folder" }}</p>
+  </div>
+  {% if current %}
+  <form method="post" action="/onep/add">
+    <input type="hidden" name="path" value="{{ current }}">
+    <input type="hidden" name="run" value="1">
+    <button>Use this folder</button>
+  </form>
+  {% endif %}
+</div>
+
+<section class="panel">
+  <div class="stats">
+    {% if parent %}
+    <a class="stat" href="/onep/browse?path={{ parent|urlencode }}"><div class="value">..</div><div class="label">up one folder</div></a>
+    {% endif %}
+    {% for d in dirs %}
+    <a class="stat" href="/onep/browse?path={{ d|urlencode }}"><b>{{ d.name }}</b><div class="path">{{ d }}</div></a>
+    {% endfor %}
+  </div>
+</section>
+{% endblock %}

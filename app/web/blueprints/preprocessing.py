@@ -38,7 +38,7 @@ def experiment_preprocessing(experiment_id):
     runs = [run_view(r, settings) for r in data["runs"] if r["step"] == g.PREPROCESSING_STEP]
     pb_available = any(pb_movie_path(exp["source_path"], channel).exists() for channel in PB_KINDS)
     pb_qc_plots = [
-        {"kind": kind, "label": kind.title(), "available": path_for(PathKind.PB_QC_PLOT, exp["source_path"], pb_kind=kind).exists()}
+        {"kind": kind, "label": kind.title(), "available": path_for(PathKind.PB_QC_PLOT, exp["source_path"], pb_kind=kind).exists(), "url": url_for("preprocessing_photobleaching_qc_plot", experiment_id=exp["id"], kind=kind)}
         for kind in PB_KINDS
     ]
     return render_template(
@@ -47,6 +47,7 @@ def experiment_preprocessing(experiment_id):
         pb_available=pb_available,
         pb_review_available=pb_available or any(plot["available"] for plot in pb_qc_plots),
         pb_qc_plots=pb_qc_plots,
+        movie_kinds=[{"kind": "astro", "title": "Astro", "note": "GEVI sign flipped: bright = depolarization"}, {"kind": "neuron", "title": "Neuron", "note": "Neuron"}],
         preprocessing_params=latest_preprocessing_params(settings, experiment_id),
         past_preprocessing=data["exp"]["workflow_stage"] in PAST_PREPROCESSING,
         default_pw_rigid=bool(settings.defaults.get(g.PREPROCESSING_STEP, {}).get("pw_rigid", False)),
@@ -167,9 +168,6 @@ def roi_classes_request(experiment_id, action, roi):
         return jsonify({"message": str(exc)}), 400
 
 
-ROI_GROUP_ACTIONS = {"confirm": confirm_roi_groups, "undo": undo_roi_groups}  # the requests with nothing but the experiment that change the groups
-
-
 @bp.get("/experiments/<int:experiment_id>/preprocessing/roi-groups.json", defaults={"action": "data", "group": None})
 @bp.post("/experiments/<int:experiment_id>/preprocessing/roi-groups/<any(find, confirm, undo):action>", defaults={"group": None})
 @bp.get("/experiments/<int:experiment_id>/preprocessing/roi-groups/<int:group>/traces.json", defaults={"action": "traces"})
@@ -182,8 +180,10 @@ def roi_groups_request(experiment_id, action, group):
     try:
         if action == "find":
             return jsonify(find_roi_groups(exp, float((request.get_json(silent=True) or {}).get("threshold", DEFAULT_THRESHOLD))))
-        if action in ROI_GROUP_ACTIONS:
-            return jsonify(ROI_GROUP_ACTIONS[action](exp))
+        if action == "confirm":
+            return jsonify(confirm_roi_groups(exp, [int(i) for i in (request.get_json(silent=True) or {}).get("skip", [])]))
+        if action == "undo":
+            return jsonify(undo_roi_groups(exp))
         return jsonify(group_traces(exp, group) if action == "traces" else roi_group_payload(exp))
     except FileNotFoundError as exc:
         return jsonify({"message": str(exc)}), 404

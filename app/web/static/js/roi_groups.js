@@ -12,7 +12,7 @@
   const UNGROUPED = "rgba(154, 168, 183, 0.7)", FG = "#c9d4df", GRID = "#1c2630", PLOT = {L: 56, R: 14, T: 10, B: 30};
   const {setup, format: fmt} = PlotCanvas;
   const base = $("rg-base"), ovl = $("rg-ovl"), stage = $("rg-stage"), canvas = $("rg-traces"), image = new Image();
-  let D = null, owner = null, W = 0, H = 0, selected = null, loaded = false, down = null, T = null, view = null, hidden = new Set(), fitted = null;
+  let D = null, owner = null, W = 0, H = 0, selected = null, loaded = false, down = null, T = null, view = null, hidden = new Set(), fitted = null, skipped = new Set();
 
   const groupColor = id => COLORS[id % COLORS.length];
   const memberColor = index => COLORS[index % COLORS.length];
@@ -44,9 +44,11 @@
         : `${D.rois.length} accepted ROIs (iscell = 1). No groups are saved yet: set the correlation and press Find groups.`;
     if (D.warning) $("rg-summary").textContent += " " + D.warning;
     const select = $("rg-group");
-    select.innerHTML = D.groups.map(g => `<option value="${g.id}">Group ${g.id + 1} · ${g.size} ROIs · mean r ${g.mean_corr.toFixed(2)}</option>`).join("");
+    select.innerHTML = D.groups.map(g => `<option value="${g.id}">Group ${g.id + 1} · ${g.size} ROIs · mean r ${g.mean_corr.toFixed(2)}${skipped.has(g.id) ? " · left out" : ""}</option>`).join("");
     select.disabled = !D.groups.length;
     if (selected !== null) select.value = selected;
+    $("rg-skip").disabled = merged || selected === null;
+    $("rg-skip").checked = selected !== null && skipped.has(selected);
   }
 
   const shade = r => r >= 0 ? `rgba(79, 163, 255, ${Math.min(1, r) * 0.75})` : `rgba(255, 122, 89, ${Math.min(1, -r) * 0.75})`;
@@ -134,6 +136,7 @@
 
   function setPayload(payload) {
     D = payload;
+    if (D.merged !== null || !D.saved) skipped.clear();
     owner = new Int32Array(W * H).fill(-1);
     D.rois.forEach((r, k) => r.ypix.forEach((y, i) => { owner[y * W + r.xpix[i]] = k; }));
     if (selected !== null && !D.groups.some(g => g.id === selected)) selected = null;
@@ -161,16 +164,17 @@
   });
   $("rg-group").addEventListener("change", e => select(Number(e.target.value)));
   $("rg-find").addEventListener("click", find);
+  $("rg-skip").addEventListener("change", e => { e.target.checked ? skipped.add(selected) : skipped.delete(selected); drawSummary(); });
 
   // confirming merges the groups into single ROIs in the Suite2p result (a backup is kept); undoing puts it back
-  async function change(path, question) {
+  async function change(path, question, body) {
     if (!confirm(question)) return;
     for (const id of ["rg-find", "rg-confirm", "rg-undo"]) $(id).disabled = true;
-    try { selected = null; setPayload(await request(path, {method: "POST"})); }
+    try { selected = null; setPayload(await request(path, {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body || {})})); }
     catch (error) { $("rg-summary").textContent = error.message; }
     for (const id of ["rg-find", "rg-confirm", "rg-undo"]) $(id).disabled = false;
   }
-  $("rg-confirm").addEventListener("click", () => change("roi-groups/confirm", `Merge the ${D.groups.length} group(s) into single ROIs? In the Suite2p result each group becomes one ROI (its members stop being cells; its trace is the average of theirs), like the merge of the Suite2p GUI. The files as they are now are kept in a backup folder and the merge can be undone here. It changes the cell numbers: do it before Confirm Suite2p.`));
+  $("rg-confirm").addEventListener("click", () => change("roi-groups/confirm", `Merge ${D.groups.length - skipped.size} of the ${D.groups.length} group(s) into single ROIs${skipped.size ? ` (left out: group ${[...skipped].map(i => i + 1).join(", ")})` : ""}? In the Suite2p result each group becomes one ROI (its members stop being cells; its trace is the average of theirs), like the merge of the Suite2p GUI. The files as they are now are kept in a backup folder and the merge can be undone here. It changes the cell numbers: do it before Confirm Suite2p.`, {skip: [...skipped]}));
   $("rg-undo").addEventListener("click", () => change("roi-groups/undo", "Undo the merge? The Suite2p result goes back to what it was before the groups were merged."));
   window.addEventListener("resize", () => { if (T) drawTraces(); });
 

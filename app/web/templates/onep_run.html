@@ -1,0 +1,69 @@
+{% extends "onep_workspace.html" %}
+{% set tab = "runs" %}
+{% set refresh = false %}
+{% block tab %}
+<div class="page-head">
+  <div>
+    <h2>Run {{ run.id }} &middot; {{ run.label }}</h2>
+    <p class="muted"><a href="/onep/{{ exp.id }}/runs">&lsaquo; all runs of {{ exp.canonical_id }}</a></p>
+  </div>
+  <span class="chip {{ run.status }}">{{ run.status }}</span>
+</div>
+
+<div class="grid-3">
+  <section class="panel">
+    <h3>Progress</h3>
+    <div class="progress" style="--value: {{ run.progress }}%"><span></span></div>
+    <p class="muted">{{ run.started_at or "Did not start" }} &ndash; {{ run.ended_at or "not ended" }}</p>
+  </section>
+  <section class="panel">
+    <h3>Saved to</h3>
+    <p class="path">{{ run.output_dir }}</p>
+    <p class="muted">{{ run.artifact_count }} file(s) recorded.</p>
+  </section>
+  <section class="panel">
+    <h3>Execution</h3>
+    <p>{{ run.backend }} &middot; exit code {{ run.exit_code if run.exit_code is not none else "pending" }}</p>
+    {% if run.failure_reason %}<div class="callout error">{{ run.failure_reason }}</div>{% endif %}
+  </section>
+</div>
+
+<section class="panel">
+  <h3>Steps</h3>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Step</th><th>Status</th><th>Slurm job</th><th>Submitted</th><th>Ended</th><th>Message</th></tr></thead>
+      <tbody>
+        {% for step in steps %}
+        <tr>
+          <td>{{ step.label }}</td>
+          <td><span class="chip {{ step.status }}">{{ step.status }}</span></td>
+          <td>{{ step.slurm_job_id or "" }}</td>
+          <td>{{ step.submitted_at or "" }}</td>
+          <td>{{ step.ended_at or "" }}</td>
+          <td>{{ step.message }}</td>
+        </tr>
+        {% else %}
+        <tr><td colspan="6" class="muted">No step was submitted yet.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>
+
+<div class="grid-2">
+  <section class="panel"><h3>Stdout</h3><pre id="stdout-log">{{ stdout or "No stdout yet." }}</pre></section>
+  <section class="panel"><h3>Stderr</h3><pre id="stderr-log">{{ stderr or "No stderr yet." }}</pre></section>
+</div>
+
+<section class="panel">
+  <h3>Settings of this run</h3>
+  <pre>{{ run.parameters_json }}</pre>
+</section>
+{% endblock %}
+{% block scripts %}
+{% if active %}
+<script type="application/json" id="page-data">{{ {"runId": run.id}|tojson }}</script>
+<script src="{{ url_for('static', filename='js/run_logs.js') }}"></script>
+{% endif %}
+{% endblock %}

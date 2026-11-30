@@ -192,7 +192,8 @@ def save_pb_correct_data(home_dir, pb_correct_dict, raw_video_path, channel_name
 def save_pb_qc(home_dir, pb_correct_dict, channel_name):
     make_shared_dir(path_for(PathKind.QC_DIR, home_dir))
 
-    qc_json_path, trace_path, fig_path = (path_for(kind, home_dir, pb_kind=channel_name) for kind in (PathKind.PB_QC_METRICS, PathKind.PB_QC_TRACE, PathKind.PB_QC_PLOT))
+    kinds = (PathKind.PB_QC_METRICS, PathKind.PB_QC_TRACE, PathKind.PB_QC_PLOT) if channel_name is not None else (PathKind.ONEP_PB_QC_METRICS, PathKind.ONEP_PB_QC_TRACE, PathKind.ONEP_PB_QC_PLOT)
+    qc_json_path, trace_path, fig_path = (path_for(kind, home_dir, pb_kind=channel_name) for kind in kinds)  # one channel (a 1P experiment): the plain names
     with open(qc_json_path, "w") as fp:
         json.dump(pb_correct_dict["qc_metrics"], fp, indent=2)
 

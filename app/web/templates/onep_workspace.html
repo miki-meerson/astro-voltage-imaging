@@ -1,0 +1,22 @@
+{% extends "base.html" %}
+{# The frame of every page of a 1P experiment: title, tabs. A page fills the block "tab" and says which tab it is in `tab`. #}
+{% set stage_labels = {"preprocessing_pending": "preprocessing", "preprocessing_running": "preprocessing running", "preprocessing_review": "confirm preprocessing", "analysis_ready": "ready for analysis"} %}
+{% block title %}{{ exp.canonical_id }}{% endblock %}
+{% block head_extra %}{% if active and refresh|default(true) %}<meta http-equiv="refresh" content="15">{% endif %}<meta name="pixel-um" content="{{ camera.pixel_um }}">{% endblock %}
+{% block body %}
+<div class="page-head">
+  <div>
+    <h1>{{ exp.canonical_id }}</h1>
+    <p class="muted">{{ exp.cage }} / {{ exp.mouse_name }} / {{ exp.behavior }} / {{ exp.fov }} / z{{ exp.z_plane }} {{ exp.zoom }} &middot; {{ exp.recording_date }} &middot; {{ "%.3f"|format(camera.fps) }} fps &middot; {{ camera.width }} x {{ camera.height }} px of {{ camera.pixel_um }} &micro;m &middot; <a href="/onep">1P experiments</a></p>
+  </div>
+  <div><span class="chip">{{ stage_labels.get(exp.workflow_stage, exp.workflow_stage) }}</span></div>
+</div>
+<nav class="tabs">
+  <a class="tab{% if tab == 'preprocessing' %} active{% endif %}" href="/onep/{{ exp.id }}">Preprocessing</a>
+  <a class="tab{% if tab == 'slm' %} active{% endif %}" href="/onep/{{ exp.id }}/slm">SLM</a>
+  <a class="tab{% if tab == 'sta' %} active{% endif %}" href="/onep/{{ exp.id }}/sta">STA</a>
+  <a class="tab{% if tab == 'rois' %} active{% endif %}" href="/onep/{{ exp.id }}/rois">ROIs</a>
+  <a class="tab{% if tab == 'runs' %} active{% endif %}" href="/onep/{{ exp.id }}/runs">Runs</a>
+</nav>
+{% block tab %}{% endblock %}
+{% endblock %}

@@ -4,8 +4,9 @@ from __future__ import annotations
 import json
 
 from app.db.core import connect, tx
-from app.db.experiment_repository import STAGE_PREPROCESSING_REVIEW
+from app.db.experiment_repository import STAGE_PREPROCESSING_REVIEW, STAGE_PREPROCESSING_RUNNING
 from app.settings import Settings
+from utils import globals_utils as g
 
 # columns update_run may set (the names are put into the SQL text, so only these are accepted)
 RUN_COLUMNS = frozenset({
@@ -100,7 +101,7 @@ def finish_run(settings: Settings, run_id: int, fields: dict, manifest: list[dic
         conn.execute(f"UPDATE analysis_runs SET {assignments} WHERE id=?", (*fields.values(), run_id))
         _replace_artifacts(conn, run_id, manifest)
         if mark_preprocessing_running:
-            conn.execute("UPDATE experiments SET workflow_stage='preprocessing_running',updated_at=CURRENT_TIMESTAMP WHERE id=?", (experiment_id,))
+            conn.execute("UPDATE experiments SET workflow_stage=?,updated_at=CURRENT_TIMESTAMP WHERE id=?", (STAGE_PREPROCESSING_RUNNING, experiment_id))
 
 
 def pending_run_ids(settings: Settings) -> list[int]:
@@ -108,9 +109,24 @@ def pending_run_ids(settings: Settings) -> list[int]:
         return [int(row["id"]) for row in conn.execute("SELECT id FROM analysis_runs WHERE status='pending' ORDER BY id")]
 
 
-def latest_failed_runs(settings: Settings, step: str | None) -> list[dict]:
-    """The newest run of each experiment and step (real runs only) when it failed and no run of that step is waiting, pending, queued or running."""
-    params: list[object] = []
+def superseded_runs(settings: Settings, run_id: int) -> list[dict]:
+    """The runs that a completed run replaces: the older runs (id, is_test) of the same experiment, cell and step that are not waiting, pending, queued or running."""
+    with connect(settings) as conn:
+        rows = conn.execute(
+            """
+            SELECT old.id, old.is_test
+            FROM analysis_runs old
+            JOIN analysis_runs new ON new.id=? AND old.experiment_id=new.experiment_id AND old.step=new.step AND old.is_test=new.is_test AND old.neuron_id IS new.neuron_id
+            WHERE old.id<new.id AND old.status NOT IN ('waiting','pending','queued','running')
+            """,
+            (run_id,),
+        )
+        return [dict(row) for row in rows]
+
+
+def latest_failed_runs(settings: Settings, step: str | None, kind: str = g.KIND_TWO_PHOTON) -> list[dict]:
+    """The newest run of each experiment of type `kind` and step (real runs only) when it failed and no run of that step is waiting, pending, queued or running."""
+    params: list[object] = [kind]
     step_filter = ""
     if step is not None:
         step_filter = "AND r.step=?"
@@ -122,6 +138,7 @@ def latest_failed_runs(settings: Settings, step: str | None) -> list[dict]:
                 f"""
                 SELECT r.*
                 FROM analysis_runs r
+                JOIN experiments e ON e.id=r.experiment_id AND e.kind=?
                 JOIN (
                     SELECT experiment_id,step,MAX(id) AS run_id
                     FROM analysis_runs

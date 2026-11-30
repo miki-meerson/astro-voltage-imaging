@@ -273,17 +273,22 @@ def load_anatomy_radius(target_spatial_bin: int) -> dict:
             f"Missing {path}. Run the app Anatomy Crop step before requesting result_type='anatomy'."
         )
     with np.load(path, allow_pickle=True) as d:
-        source_radius = int(np.asarray(d["anatomy_radius_binned"]).item())
         source_spatial_bin = int(np.asarray(d["spatial_bin"]).item())
-    fullres_radius = int(source_radius) * max(1, int(source_spatial_bin))
+        if "anatomy_radius_fullres_px" in d:  # the radius is a length in micrometres, in full-resolution pixels for this experiment
+            fullres_radius = int(np.asarray(d["anatomy_radius_fullres_px"]).item())
+            radius_um = float(np.asarray(d["anatomy_radius_um"]).item())
+        else:  # a crop made before the radius was set in micrometres: the radius it saved, in binned pixels
+            fullres_radius = int(np.asarray(d["anatomy_radius_binned"]).item()) * max(1, source_spatial_bin)
+            radius_um = None
     target_radius = int(np.ceil(fullres_radius / max(1, int(target_spatial_bin))))
-    return {
+    settings = {
         "anatomy_spatial_bin": int(target_spatial_bin),
         "anatomy_radius_binned": target_radius,
-        "anatomy_source_radius_binned": source_radius,
+        "anatomy_source_radius_binned": int(np.ceil(fullres_radius / max(1, source_spatial_bin))),
         "anatomy_source_spatial_bin": source_spatial_bin,
         "anatomy_fullres_radius_px": fullres_radius,
     }
+    return settings if radius_um is None else {**settings, "anatomy_radius_um": radius_um}
 
 
 def ensure_binned_movie(paths, spatial_bin: int | None = None) -> np.memmap:
@@ -1524,7 +1529,7 @@ def main() -> None:
         print(
             "Anatomy STA spatial bin: "
             f"{ANATOMY_SPATIAL_BIN}; crop radius: {anatomy_settings['anatomy_radius_binned']} binned pixels "
-            f"({anatomy_settings['anatomy_fullres_radius_px']} full-res px)"
+            f"({anatomy_settings['anatomy_fullres_radius_px']} full-res px{', %g um' % anatomy_settings['anatomy_radius_um'] if 'anatomy_radius_um' in anatomy_settings else ''})"
         )
     print(f"Saving to {paths.sta_dir}")
 

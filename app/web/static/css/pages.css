@@ -19,6 +19,7 @@
 .legend-line { display: inline-block; width: 28px; height: 0; border-top: 3px solid var(--accent); vertical-align: middle; margin-right: 6px; }
 .legend-line.astro { border-color: #37c6a6; }
 .legend-line.neuron { border-color: #4aa3ff; }
+.legend-line.onep { border-color: #37c6a6; }
 .legend-line.velocity { border-color: var(--text); }
 .legend-line.threshold { border-top: 2px dashed var(--wait-fg); }
 .legend-fill { display: inline-block; width: 26px; height: 10px; border-radius: 3px; border: 1px solid var(--line); }
@@ -158,6 +159,7 @@ button.tab.active { border-bottom-color: var(--accent); }
 .cell-tabs button { min-height: 0; border: 0; border-bottom: 2px solid transparent; border-radius: 0; background: none; padding: 8px 12px; color: var(--muted); font-weight: 400; }
 .cell-tabs button.on { color: var(--text); border-bottom-color: var(--accent); font-weight: 600; }
 .tab-pane[hidden], #smv[hidden], #dec[hidden], #dec-msg[hidden], #dec-body[hidden], .card[hidden], #dec-k-field[hidden] { display: none !important; }
+.tab-pane[data-pane="clusters"] + .tab-pane[data-pane="clusters"] { margin-top: 22px; padding-top: 16px; border-top: 1px solid var(--line); }  /* the clusters and the movie share one tab: the movie sits below them */
 .seg { display: inline-flex; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; }
 .seg button { min-height: 0; border: 0; border-radius: 0; background: var(--surface); color: var(--text); padding: 4px 14px; }
 .seg button + button { border-left: 1px solid var(--line); }
@@ -176,3 +178,36 @@ button.tab.active { border-bottom-color: var(--accent); }
   #cluster-map-panel .ac-controls, #cluster-map-panel .muted.small, #cluster-map-panel details { display: none; }
   #cluster-map-panel .cm-card { break-inside: avoid; }
 }
+
+/* ---- 1P experiments (/onep) ---- */
+#laser-plot { display: block; width: 100%; height: 300px; background: var(--plot-bg); border: 1px solid var(--plot-line); border-radius: var(--radius); }
+.step-log { max-height: 260px; overflow: auto; margin: 6px 0 0; padding: 6px 8px; font-size: var(--fs-sm); white-space: pre-wrap; background: var(--plot-bg); color: #c9d4df; border-radius: var(--radius-sm); }
+.sta-pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--s3); }
+canvas.sta-movie { display: block; width: 100%; height: auto; image-rendering: pixelated; background: var(--plot-bg); border: 1px solid var(--plot-line); border-radius: var(--radius-sm); }
+canvas.sta-bar { width: 220px; height: 28px; }
+#sta-course, #sta-bg-trace { display: block; width: 100%; height: 260px; background: var(--plot-bg); border: 1px solid var(--plot-line); border-radius: var(--radius); }
+@media (max-width: 1100px) { .sta-pair { grid-template-columns: minmax(0, 1fr); } }
+/* ROIs and SLM tabs of a 1P experiment: every block has a fixed height, nothing overlaps */
+.roi-top { display: grid; grid-template-columns: minmax(320px, 1fr) minmax(320px, 1fr); gap: var(--s4); align-items: start; }
+.roi-groups { max-height: 190px; overflow: auto; }
+.roi-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.3fr) minmax(0, 1fr); gap: var(--s3); align-items: start; }
+canvas.roi-plot { display: block; width: 100%; height: 280px; background: var(--plot-bg); border: 1px solid var(--plot-line); border-radius: var(--radius-sm); }
+.roi-table { max-height: 190px; overflow: auto; margin-top: var(--s3); }
+.roi-table tr { cursor: pointer; }
+tr.roi-sig td { font-weight: 600; }
+tr.selected td { background: var(--plot-line); }
+.inline-check { font-weight: 400; font-size: 0.85em; margin-left: var(--s2); cursor: pointer; }
+.roi-table th[data-sort] { cursor: pointer; user-select: none; white-space: nowrap; }
+.roi-table th[data-dir="up"]::after { content: " \25B2"; font-size: 0.7em; }
+.roi-table th[data-dir="down"]::after { content: " \25BC"; font-size: 0.7em; }
+.roi-movie { margin-top: var(--s3); }
+canvas.roi-wide { height: 260px; }
+.stable-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.6fr); gap: var(--s3); align-items: start; }
+@media (max-width: 1100px) { .stable-grid { grid-template-columns: minmax(0, 1fr); } }
+.roi-subhead { margin-top: var(--s3); }
+canvas[hidden] { display: none; }
+.roi-dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-right: 6px; }
+.slm-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: var(--s3); align-items: start; }
+.slm-grid canvas { display: block; width: 100%; height: auto; image-rendering: pixelated; background: var(--plot-bg); border: 1px solid var(--plot-line); border-radius: var(--radius-sm); }
+@media (max-width: 1100px) { .roi-top, .roi-grid, .slm-grid { grid-template-columns: minmax(0, 1fr); } }
+

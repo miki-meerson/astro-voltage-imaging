@@ -4,11 +4,12 @@ from __future__ import annotations
 from pathlib import Path
 
 import numpy as np
-import tifffile
 
 from app.services import caches, polarity
+from utils import globals_utils as g
 from utils.file_utils import read_json
-from utils.paths_utils import PathKind, path_for
+from utils.movie_utils import open_movie_memmap
+from utils.paths_utils import PathKind, channel_file_name, path_for
 
 PB_KINDS = ("astro", "neuron")
 CHUNK_FRAMES = 60  # frames sent in one piece: about 2 seconds of the recording; the page asks for the next piece while it plays the current one
@@ -18,10 +19,21 @@ CONTRAST_PERCENTILES = (1.0, 99.7)
 
 
 def pb_movie_path(source_path: str | Path | None, kind: str) -> Path | None:
-    """The photobleaching corrected movie of a channel, or None for an unknown channel or experiment."""
-    if not source_path or kind not in PB_KINDS:
+    """The photobleaching corrected movie of a channel (or, for kind g.ONEP_MOVIE_KIND, the one movie of a 1P experiment), or None for an unknown channel or experiment."""
+    if not source_path or kind not in (*PB_KINDS, g.ONEP_MOVIE_KIND, g.ONEP_TRIM_KIND):
         return None
+    if kind in (g.ONEP_MOVIE_KIND, g.ONEP_TRIM_KIND):  # the trimmed movie is the same file, read from its `first_frame`
+        return path_for(PathKind.PB_FILE, source_path, name=channel_file_name(None, g.PB_MOVIE))
     return path_for(PathKind.ASTRO_PB_MOVIE if kind == "astro" else PathKind.NEURON_PB_MOVIE, source_path)
+
+
+def first_frame(source_path: str | Path, kind: str) -> int:
+    """The frame the movie of `kind` starts at: 0, or for the trimmed movie of a 1P experiment (g.ONEP_TRIM_KIND) the frames the trim step left out. Raises FileNotFoundError naming the step
+    when the experiment has not been trimmed."""
+    if kind != g.ONEP_TRIM_KIND:
+        return 0
+    summary = read_json(path_for(PathKind.TRIMMED_LASER_SUMMARY, source_path), "The trim summary", missing="This experiment has not been trimmed: the Trim start preprocessing step writes the trim summary; run that step.")
+    return int(summary[g.PARAM_TRIM_FRAMES])
 
 
 def pb_qc_metrics(source_path: str | Path | None, kind: str) -> dict:
@@ -61,20 +73,6 @@ def pb_qc_trace(source_path: str | Path | None, kind: str, max_points: int) -> d
     }
 
 
-def _open_movie(path: Path) -> np.ndarray:
-    """The movie as a (time, y, x) array that is read from the file only where it is indexed."""
-    try:
-        movie = np.asarray(tifffile.memmap(path))
-    except ValueError:  # tifffile cannot memory-map this file (compressed or not contiguous): read it through its series
-        with tifffile.TiffFile(path) as tif:
-            movie = np.asarray(tif.series[0].asarray(out="memmap"))
-    if movie.ndim == 2:
-        movie = movie[np.newaxis]
-    while movie.ndim > 3:
-        movie = movie[:, 0]
-    return movie
-
-
 def _shown(frames: np.ndarray, flip: bool, block: int) -> np.ndarray:
     """Frames as they are shown: sign flipped when `flip` (astro: bright = depolarization) and averaged down by `block` pixels."""
     frames = np.asarray(frames, dtype=np.float32)
@@ -86,14 +84,14 @@ def _shown(frames: np.ndarray, flip: bool, block: int) -> np.ndarray:
     return frames
 
 
-def movie_info(path: Path, fps: float, flip: bool) -> dict:
+def movie_info(path: Path, fps: float, flip: bool, first: int = 0) -> dict:
     """{available, frames, height, width (as sent), fps, chunk_frames, low, high}: the black and white values are the same for every chunk, taken
-    from a few frames spread over the movie. Small, so it is kept in memory per file."""
-    key = (str(path), int(path.stat().st_mtime_ns), bool(flip))
+    from a few frames spread over the movie, which starts at frame `first` of the file. Small, so it is kept in memory per file."""
+    key = (str(path), int(path.stat().st_mtime_ns), bool(flip), int(first))
     cached = caches.MOVIE_INFO.get(key)
     if cached is not None:
         return dict(cached)
-    movie = _open_movie(path)
+    movie = open_movie_memmap(path)[first:]
     n_frames, height, width = (int(v) for v in movie.shape)
     block = max(1, int(np.ceil(max(height, width) / MAX_SIDE)))
     sample = np.linspace(0, n_frames - 1, min(CONTRAST_SAMPLE_FRAMES, n_frames), dtype=int)
@@ -108,14 +106,14 @@ def movie_info(path: Path, fps: float, flip: bool) -> dict:
     return info
 
 
-def movie_chunk(path: Path, fps: float, flip: bool, chunk: int) -> bytes:
-    """Frames [chunk * CHUNK_FRAMES, (chunk + 1) * CHUNK_FRAMES) of the movie as raw 8-bit values, frame after frame. Raises ValueError for a chunk
+def movie_chunk(path: Path, fps: float, flip: bool, chunk: int, first: int = 0) -> bytes:
+    """Frames [chunk * CHUNK_FRAMES, (chunk + 1) * CHUNK_FRAMES) of the movie (which starts at frame `first` of the file) as raw 8-bit values, frame after frame. Raises ValueError for a chunk
     beyond the end."""
-    info = movie_info(path, fps, flip)
+    info = movie_info(path, fps, flip, first)
     start = int(chunk) * CHUNK_FRAMES
     if chunk < 0 or start >= info["frames"]:
         raise ValueError(f"The movie has no chunk {chunk} ({info['frames']} frames).")
-    frames = _shown(_open_movie(path)[start:start + CHUNK_FRAMES], flip, info["block"])
+    frames = _shown(open_movie_memmap(path)[first + start:first + start + CHUNK_FRAMES], flip, info["block"])
     scaled = np.clip((frames - info["low"]) / (info["high"] - info["low"]), 0, 1)
     return (scaled * 255).astype(np.uint8).tobytes()
 

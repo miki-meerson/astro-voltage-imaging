@@ -101,20 +101,33 @@ class PathKind(Enum):
     NEURON_STA = auto()  # anchor: STA analysis folder; fields: cell, suffix
     SPIKE_PEAK_PARAMS = auto()  # anchor: run (spike run); fields: cell
     STA_MOVIE_NPY = auto()  # anchor: STA analysis folder; fields: cell, name, bin
-    # experiment registry: files the validation looks for, confirmed-cell data folders (project folder)
+    # experiment registry: files the validation looks for
     RAW_MOVIE = auto()  # anchor: experiment
     EXPERIMENT_XML = auto()  # anchor: experiment
-    SCIENTIFIC_DATABASE_ROOT = auto()  # anchor: project
+    ONEP_RAW_VIDEO = auto()  # anchor: experiment
+    ONEP_PB_QC_METRICS = auto()  # anchor: experiment (a 1P experiment: one channel, no suffix)
+    ONEP_PB_QC_TRACE = auto()  # anchor: experiment
+    ONEP_PB_QC_PLOT = auto()  # anchor: experiment
+    LASER_DIR = auto()  # anchor: experiment
+    LASER_WAVEFORMS = auto()  # anchor: experiment
+    LASER_SUMMARY = auto()  # anchor: experiment
+    TRIMMED_DIR = auto()  # anchor: experiment
+    ONEP_STA_JOB_SCRIPT = auto()  # anchor: project
+    ONEP_STA_SUMMARY = auto()  # anchor: run
+    ONEP_STA_BACKGROUND = auto()  # anchor: run
+    ONEP_STA_GROUP = auto()  # anchor: run; fields: group
+    ONEP_ROI_SUMMARY = auto()  # anchor: run
+    ONEP_ROI_TRACES = auto()  # anchor: run
+    ONEP_TRACE_JOB_SCRIPT = auto()  # anchor: project
+    ONEP_ROI_GROUP = auto()  # anchor: run; fields: group
+    ONEP_ROI_SPLIT = auto()  # anchor: run; fields: group
+    TRIMMED_LASER_WAVEFORMS = auto()  # anchor: experiment (the laser waveforms of the trimmed movie: the same names as LASER_*)
+    TRIMMED_LASER_SUMMARY = auto()  # anchor: experiment
     HYPOTHESES_FILE = auto()  # anchor: project
     HYPOTHESES_EXAMPLE_FILE = auto()  # anchor: project
-    SCIENTIFIC_DATABASE_EXPERIMENT = auto()  # anchor: project; fields: canonical_id
-    # area 4: spike label files of a spike run (anchor: run; fields: cell) and the confirmed-cell folders (anchor: project)
+    # area 4: spike label files of a spike run (anchor: run; fields: cell)
     SPIKE_LABELS = auto()
     SPIKE_MANUAL_REVIEW = auto()
-    CONFIRMED_CELL_DIR = auto()  # fields: canonical_id, cell
-    CONFIRMED_SPIKES_DIR = auto()  # fields: canonical_id, cell
-    CONFIRMED_STA_DIR = auto()  # fields: canonical_id, cell
-    CONFIRMED_CLUSTER_MASKS = auto()  # fields: canonical_id, cell, name
 
     # area 3 (runs / monitoring / adapters)
     RUN_STDOUT_LOG = auto()  # anchor: run
@@ -220,16 +233,29 @@ _REGISTRY: dict[PathKind, _Spec] = {
     PathKind.STA_MOVIE_NPY: _Spec(_A, (_CELL, g.STA_MOVIE_NPY_TEMPLATE)),
     PathKind.RAW_MOVIE: _Spec(_E, (g.RAW_MOVIE,)),
     PathKind.EXPERIMENT_XML: _Spec(_E, (g.EXPERIMENT_XML,)),
-    PathKind.SCIENTIFIC_DATABASE_ROOT: _Spec(Anchor.PROJECT, (g.RUNTIME_DIR, g.SCIENTIFIC_DATABASE_DIR)),
+    PathKind.ONEP_RAW_VIDEO: _Spec(_E, (g.PIPELINE_RESULTS_DIR, g.ONEP_RAW_VIDEO)),
+    PathKind.ONEP_PB_QC_METRICS: _Spec(_E, (g.PIPELINE_RESULTS_DIR, g.QC_DIR, g.ONEP_PB_QC_METRICS)),
+    PathKind.ONEP_PB_QC_TRACE: _Spec(_E, (g.PIPELINE_RESULTS_DIR, g.QC_DIR, g.ONEP_PB_QC_TRACE)),
+    PathKind.ONEP_PB_QC_PLOT: _Spec(_E, (g.PIPELINE_RESULTS_DIR, g.QC_DIR, g.ONEP_PB_QC_PLOT)),
+    PathKind.LASER_DIR: _Spec(_E, (g.PIPELINE_RESULTS_DIR, g.LASER_DIR)),
+    PathKind.LASER_WAVEFORMS: _Spec(_E, (g.PIPELINE_RESULTS_DIR, g.LASER_DIR, g.LASER_WAVEFORMS_FILE)),
+    PathKind.LASER_SUMMARY: _Spec(_E, (g.PIPELINE_RESULTS_DIR, g.LASER_DIR, g.LASER_SUMMARY_FILE)),
+    PathKind.TRIMMED_DIR: _Spec(_E, (g.PIPELINE_RESULTS_DIR, g.TRIMMED_DIR)),
+    PathKind.ONEP_STA_JOB_SCRIPT: _Spec(Anchor.PROJECT, (g.CLUSTER_CODE_DIR, g.ONEP_STA_JOB_SCRIPT)),
+    PathKind.ONEP_STA_SUMMARY: _Spec(_R, (g.ONEP_STA_SUMMARY_FILE,)),
+    PathKind.ONEP_STA_BACKGROUND: _Spec(_R, (g.ONEP_STA_BACKGROUND_FILE,)),
+    PathKind.ONEP_STA_GROUP: _Spec(_R, (g.ONEP_STA_GROUP_TEMPLATE,)),
+    PathKind.ONEP_ROI_SUMMARY: _Spec(_R, (g.ONEP_ROI_SUMMARY_FILE,)),
+    PathKind.ONEP_ROI_TRACES: _Spec(_R, (g.ONEP_ROI_TRACES_FILE,)),
+    PathKind.ONEP_TRACE_JOB_SCRIPT: _Spec(Anchor.PROJECT, (g.CLUSTER_CODE_DIR, g.ONEP_TRACE_JOB_SCRIPT)),
+    PathKind.ONEP_ROI_GROUP: _Spec(_R, (g.ONEP_ROI_GROUP_TEMPLATE,)),
+    PathKind.ONEP_ROI_SPLIT: _Spec(_R, (g.ONEP_ROI_SPLIT_TEMPLATE,)),
+    PathKind.TRIMMED_LASER_WAVEFORMS: _Spec(_E, (g.PIPELINE_RESULTS_DIR, g.TRIMMED_DIR, g.LASER_WAVEFORMS_FILE)),
+    PathKind.TRIMMED_LASER_SUMMARY: _Spec(_E, (g.PIPELINE_RESULTS_DIR, g.TRIMMED_DIR, g.LASER_SUMMARY_FILE)),
     PathKind.HYPOTHESES_FILE: _Spec(Anchor.PROJECT, (g.HYPOTHESES_FILE,)),
     PathKind.HYPOTHESES_EXAMPLE_FILE: _Spec(Anchor.PROJECT, (g.HYPOTHESES_EXAMPLE_FILE,)),
-    PathKind.SCIENTIFIC_DATABASE_EXPERIMENT: _Spec(Anchor.PROJECT, (g.RUNTIME_DIR, g.SCIENTIFIC_DATABASE_DIR, "{canonical_id}")),
     PathKind.SPIKE_LABELS: _Spec(_R, (_CELL, g.SPIKE_LABELS)),
     PathKind.SPIKE_MANUAL_REVIEW: _Spec(_R, (_CELL, g.MANUAL_SPIKE_REVIEW)),
-    PathKind.CONFIRMED_CELL_DIR: _Spec(Anchor.PROJECT, (g.RUNTIME_DIR, g.SCIENTIFIC_DATABASE_DIR, "{canonical_id}", _CELL)),
-    PathKind.CONFIRMED_SPIKES_DIR: _Spec(Anchor.PROJECT, (g.RUNTIME_DIR, g.SCIENTIFIC_DATABASE_DIR, "{canonical_id}", _CELL, g.CONFIRMED_SPIKES_SUBDIR)),
-    PathKind.CONFIRMED_STA_DIR: _Spec(Anchor.PROJECT, (g.RUNTIME_DIR, g.SCIENTIFIC_DATABASE_DIR, "{canonical_id}", _CELL, g.CONFIRMED_STA_SUBDIR)),
-    PathKind.CONFIRMED_CLUSTER_MASKS: _Spec(Anchor.PROJECT, (g.RUNTIME_DIR, g.SCIENTIFIC_DATABASE_DIR, "{canonical_id}", _CELL, g.CONFIRMED_STA_SUBDIR, g.CONFIRMED_CLUSTER_MASKS_TEMPLATE)),
     PathKind.RUN_STDOUT_LOG: _Spec(_R, (g.RUN_STDOUT_LOG,)),
     PathKind.RUN_STDERR_LOG: _Spec(_R, (g.RUN_STDERR_LOG,)),
     PathKind.CLUSTER_STDOUT_LOG: _Spec(_R, (g.CLUSTER_STDOUT_LOG,)),
@@ -268,9 +294,32 @@ def path_for(kind: PathKind, anchor_path: str | Path, **fields) -> Path:
     return Path(anchor_path).joinpath(*parts)
 
 
-def channel_file_name(channel: str, name: str) -> str:
-    """The name of a file of one channel of a 2-channel movie ("astro", "neuron"): "astro_<name>"."""
-    return g.CHANNEL_FILE_TEMPLATE.format(channel=channel, name=name)
+def channel_file_name(channel: str | None, name: str) -> str:
+    """The name of a file of one channel of a 2-channel movie ("astro", "neuron"): "astro_<name>". A movie recorded in one channel (a 1P experiment) has no prefix: channel None gives `name`."""
+    return name if channel is None else g.CHANNEL_FILE_TEMPLATE.format(channel=channel, name=name)
+
+
+def onep_raw_movie(source_dir: str | Path) -> Path:
+    """The camera movie of a 1P experiment: the one Image_*.raw in the experiment folder. A ValueError names the folder when there is none or more than one."""
+    found = sorted(Path(source_dir).glob(g.ONEP_RAW_GLOB))
+    if len(found) != 1:
+        raise ValueError(f"A 1P experiment folder needs exactly one {g.ONEP_RAW_GLOB} movie; {source_dir} has {len(found)}.")
+    return found[0]
+
+
+def fov_images(source_dir: str | Path) -> dict[str, list[Path]]:
+    """The widefield images of the FOV folder above a 1P experiment folder: {blue_slm (the blue SLM patterns), widefield}, each a sorted list of tifs (empty when there are none)."""
+    fov = Path(source_dir).parent
+    return {"blue_slm": sorted(fov.glob(g.FOV_BLUE_SLM_GLOB)), "widefield": sorted(fov.glob(g.FOV_WIDEFIELD_GLOB))}
+
+
+def laser_mat_file(source_dir: str | Path) -> Path | None:
+    """The LaserWaveform_*.mat the MATLAB script saved: in the experiment folder, else in the FOV folder above it; None when there is none. A ValueError names the files when one folder has several."""
+    home = Path(source_dir)
+    found = sorted(home.glob(g.LASER_MAT_GLOB)) or sorted(home.parent.glob(g.LASER_MAT_GLOB))
+    if len(found) > 1:
+        raise ValueError(f"Found several {g.LASER_MAT_GLOB} near {home}: {[f.name for f in found]}")
+    return found[0] if found else None
 
 
 def result_file_name(result_type: str) -> str:

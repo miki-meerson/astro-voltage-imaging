@@ -1,4 +1,4 @@
-// The tabs of the Cells page (movie and components, clusters, motion, spikes) and the result type filter of the clusters tab. A tab that was hidden has canvases without a size: showing it
+// The tabs of the Cells page (clusters and movie together, motion, spikes) and the result type filter of the clusters tab. A tab that was hidden has canvases without a size: showing it
 // sends a resize so every plot of the page draws itself again at its real size.
 (function () {
   const tabs = document.getElementById("cell-tabs");

@@ -1,4 +1,4 @@
-"""Database access for the cell (neuron) pages: the cell with its experiment, the runs of its experiment, its confirmation.
+"""Database access for the cell (neuron) pages: the cell with its experiment, the runs of its experiment.
 
 Every function takes plain arguments and returns plain data (dicts, lists); none returns a connection or a cursor.
 """
@@ -30,17 +30,3 @@ def neuron_with_latest_run(settings: Settings, neuron_id: int, step: str) -> tup
         if neuron is None:
             return None, None
         return neuron, run_repository.latest_run(settings, int(neuron["experiment_id"]), step, conn=conn)
-
-
-def neuron_page_data(settings: Settings, neuron_id: int) -> tuple[dict | None, list[dict], dict | None]:
-    """(cell with its experiment, all runs of its experiment ordered by step and newest first, the cell's confirmation row or None)."""
-    with connect(settings) as conn:
-        neuron = _neuron_row(conn, neuron_id)
-        if neuron is None:
-            return None, [], None
-        runs = [dict(r) for r in conn.execute("SELECT * FROM analysis_runs WHERE experiment_id=? ORDER BY step,id DESC", (neuron["experiment_id"],))]
-        confirmed = conn.execute(
-            "SELECT * FROM confirmed_neurons WHERE experiment_id=? AND pipeline_neuron_id=?",
-            (neuron["experiment_id"], neuron["pipeline_neuron_id"]),
-        ).fetchone()
-    return neuron, runs, (dict(confirmed) if confirmed is not None else None)

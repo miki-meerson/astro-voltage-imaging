@@ -1,0 +1,32 @@
+{% extends "onep_workspace.html" %}
+{% set tab = "slm" %}
+{% block tab %}
+<script type="application/json" id="page-data">{{ {"onepId": exp.id}|tojson }}</script>
+<section class="panel">
+  <div class="panel-head">
+    <div>
+      <h2>Blue SLM regions over the movie</h2>
+      <p id="slm-summary" class="muted small">Loading...</p>
+    </div>
+  </div>
+  <div class="toolbar">
+    <label class="field">Whole FOV
+      <select id="slm-background" style="width:auto"><option value="widefield">Widefield (red)</option><option value="blue">Blue SLM image</option></select>
+    </label>
+    <label class="field">Rectangle
+      <select id="slm-crop-background" style="width:auto"><option value="fov">Same as the FOV</option><option value="mean">Movie mean</option></select>
+    </label>
+    <label class="field">Blue spots above <span id="slm-threshold-readout">99.5%</span> of pixels <input type="range" id="slm-threshold" min="50" max="100" step="0.1" value="99.5" style="width:12em"></label>
+    <label class="field">Shift x (px) <input type="number" id="slm-dx" value="0" step="1" style="width:5em"></label>
+    <label class="field">Shift y (px) <input type="number" id="slm-dy" value="0" step="1" style="width:5em"></label>
+    <button class="secondary" type="button" id="slm-reset">Reset</button>
+  </div>
+  <div class="slm-grid">
+    <div><h3>Whole FOV</h3><canvas id="slm-full"></canvas></div>
+    <div><h3>Movie rectangle</h3><canvas id="slm-crop"></canvas></div>
+  </div>
+</section>
+{% endblock %}
+{% block scripts %}
+<script src="{{ url_for('static', filename='js/onep_slm.js') }}"></script>
+{% endblock %}

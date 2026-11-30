@@ -22,6 +22,7 @@ CLUSTER_RESULT_ALGORITHM_KEYS = [
     "spatial_bin",
     "anatomy_spatial_bin",
     "anatomy_radius_binned",
+    "anatomy_radius_um",
     "anatomy_source_radius_binned",
     "anatomy_source_spatial_bin",
     "anatomy_fullres_radius_px",

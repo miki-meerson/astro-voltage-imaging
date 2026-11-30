@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import subprocess
 import sys
 import threading
@@ -26,6 +27,8 @@ BASE_ADAPTER_MODULES = {
     g.SNAPT_STEP: "snapt_adapter",
 }
 STA_ADAPTER_MODULE = "sta_adapter"  # the adapter of every hypothesis step
+ONEP_ANALYSIS_STEPS = (g.ONEP_STA_STEP, g.ONEP_ROI_STEP, g.ONEP_TRACE_STEP)  # the steps of a 1P experiment after its preprocessing: not in STEPS, which is what COMPLETED means for a two-photon experiment
+ONEP_ADAPTER_MODULES = {g.ONEP_STA_STEP: "onep_sta_adapter", g.ONEP_ROI_STEP: "onep_rois_adapter", g.ONEP_TRACE_STEP: "onep_roi_traces_adapter"}
 
 
 def build_steps(hypotheses: tuple[Hypothesis, ...]) -> tuple[str, ...]:
@@ -40,7 +43,7 @@ def build_adapter_modules(steps: tuple[str, ...]) -> dict[str, str]:
 
 HYPOTHESES = load_hypotheses(catalogue_file(PROJECT_ROOT))  # the catalogue is read once, when the app starts
 STEPS = build_steps(HYPOTHESES)
-ADAPTER_MODULES = build_adapter_modules(STEPS)
+ADAPTER_MODULES = {**build_adapter_modules(STEPS), **ONEP_ADAPTER_MODULES}
 CLUSTER_ENV_VARS = {
     "ssh_host": "ASTRO_CLUSTER_HOST",
     "ssh_port": "ASTRO_CLUSTER_PORT",
@@ -136,7 +139,7 @@ def _now() -> str:
 
 def create_run(settings: Settings, experiment_id: int, step: str, params: dict, backend: str = "local", neuron_id: int | None = None, is_test: bool = False,
                status: str = "pending") -> int:
-    if step not in STEPS:
+    if step not in STEPS and step not in ONEP_ANALYSIS_STEPS:
         raise ValueError(f"Unknown step: {step}")
     return run_repository.insert_run(settings, experiment_id, step, params, backend, neuron_id, is_test, status)
 
@@ -247,6 +250,8 @@ def _execute_run(settings: Settings, run_id: int) -> None:
     _record_outcome(settings, run, out, cmd, code, where)
     if code == 0 and run["step"] in STEPS_THAT_FEED_STA and not run["is_test"]:
         _launch_sta_if_ready(settings, int(run["experiment_id"]))
+    if code == 0 and run["step"] == g.ONEP_ROI_STEP and not run["is_test"]:
+        _launch_roi_traces(settings, int(run["experiment_id"]))
 
 
 def _adapter_command(run, out: Path, params_json: str, extra_args: tuple[str, ...] = ()) -> list[str]:
@@ -291,6 +296,9 @@ _COMMAND_BUILDERS = {
     g.PREPROCESSING_STEP: _preprocessing_command,
     g.DECOMPOSITION_STEP: _reads_runs_command({"sta_run": sta_step(g.DECOMPOSITION_HYPOTHESIS)}),
     g.SNAPT_STEP: _reads_runs_command({"sta_run": sta_step(g.DECOMPOSITION_HYPOTHESIS), "decomposition_run": g.DECOMPOSITION_STEP}),
+    g.ONEP_STA_STEP: _reads_runs_command({}),  # reads the files of the experiment folder: the adapter gets the cluster settings only
+    g.ONEP_ROI_STEP: _reads_runs_command({"sta_run": g.ONEP_STA_STEP}),
+    g.ONEP_TRACE_STEP: _reads_runs_command({"roi_run": g.ONEP_ROI_STEP}),
 }
 
 
@@ -316,6 +324,16 @@ def _run_process(settings: Settings, cmd: list[str], stdout: Path, stderr: Path)
         return 1
 
 
+def prune_superseded_runs(settings: Settings, run_id: int) -> None:
+    """Delete the output folders of the runs that the completed run `run_id` replaces (older runs of the same experiment, cell and step): their results are out of date and only take up space.
+    The rows stay in the database, so the run lists still show them. A folder outside the outputs root is never touched."""
+    for old in run_repository.superseded_runs(settings, run_id):
+        folder = run_dir(settings, int(old["id"]), bool(old["is_test"]))
+        root = settings.test_output_root if old["is_test"] else settings.output_root
+        if folder.exists() and folder.resolve().parent == Path(root).resolve():
+            shutil.rmtree(folder)
+
+
 def _record_outcome(settings: Settings, run, out: Path, cmd: list[str], code: int, where: dict) -> None:
     """A cluster run whose adapter submitted a job stays 'queued' (the cluster monitor completes it); everything else ends now."""
     submitted = run["backend"] == "cluster" and code == 0 and path_for(PathKind.CLUSTER_JOB_ID, out).exists()
@@ -328,6 +346,8 @@ def _record_outcome(settings: Settings, run, out: Path, cmd: list[str], code: in
         "command_json": json.dumps(cmd), "output_manifest_json": json.dumps(manifest),
     }
     run_repository.finish_run(settings, int(run["id"]), fields, manifest, int(run["experiment_id"]), mark_preprocessing_running=submitted and run["step"] == g.PREPROCESSING_STEP)
+    if fields["status"] == "completed":
+        prune_superseded_runs(settings, int(run["id"]))
 
 
 def _launch_sta_if_ready(settings: Settings, experiment_id: int) -> list[int]:
@@ -347,6 +367,16 @@ def _launch_sta_if_ready(settings: Settings, experiment_id: int) -> list[int]:
             busy.add(run["step"])
             launched.append(run_id)
     return launched
+
+
+def _launch_roi_traces(settings: Settings, experiment_id: int) -> int | None:
+    """The whole-movie traces of the ROIs are always wanted: start them (on the cluster) as soon as the ROIs of a 1P experiment are found, over the newest completed ROI run. Returns the run id,
+    None when a traces run of the experiment is already pending, queued or running (its job reads the ROIs when it starts, so it is left alone)."""
+    if g.ONEP_TRACE_STEP in run_repository.steps_with_status(settings, experiment_id, ACTIVE_STATUSES):
+        return None
+    run_id = create_run(settings, experiment_id, g.ONEP_TRACE_STEP, {}, backend="cluster")
+    launch_run(settings, run_id)
+    return run_id
 
 
 def _latest_completed_output(settings: Settings, experiment_id: int, step: str) -> Path | None:
