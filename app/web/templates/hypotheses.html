@@ -39,45 +39,44 @@
   <div class="table-wrap">
     <table>
       <thead><tr>
-        <th>Hypothesis</th><th>Tested window (s)</th><th>Status</th><th>Result type</th>
+        <th>Hypothesis</th><th>Tested window (s)</th><th>Status</th>
         <th class="num">Cells tested</th><th class="num">Few spikes</th><th class="num">Spikes (median)</th>
-        <th class="num">Significant</th><th class="num">Expected by chance</th><th class="num">p vs chance</th>
+        <th class="num" title="cells with a cluster in at least one result type">Significant cells</th>
+        <th class="num" title="clusters, without counting twice the same cluster found by two result types">Clusters</th>
+        <th class="num" title="cells that would have a cluster by chance in at least one of the result types tested">Expected by chance</th><th class="num">p vs chance</th>
       </tr></thead>
       <tbody>
         {% for s in summaries %}
-        {% set rts = s.results.result_types.items() | list if s.results else [] %}
-        {% for name, r in (rts or [(None, None)]) %}
+        {% set r = s.results.stats if s.results else none %}
         <tr{% if s.name == selected %} class="selected"{% endif %}>
-          {% if loop.first %}
-          <td rowspan="{{ loop.length }}"><a href="{{ url_for('experiment_hypotheses', experiment_id=exp.id, h=s.name) }}"><b>{{ s.name }}</b></a><div class="muted small">{{ s.description }}</div></td>
-          <td rowspan="{{ loop.length }}">{{ "%g"|format(s.settings.tested_window_seconds[0]) }} &hellip; {{ "%g"|format(s.settings.tested_window_seconds[1]) }}</td>
-          <td rowspan="{{ loop.length }}">
+          <td><a href="{{ url_for('experiment_hypotheses', experiment_id=exp.id, h=s.name) }}"><b>{{ s.name }}</b></a><div class="muted small">{{ s.description }}</div></td>
+          <td>{{ "%g"|format(s.settings.tested_window_seconds[0]) }} &hellip; {{ "%g"|format(s.settings.tested_window_seconds[1]) }}</td>
+          <td>
             <span class="chip {{ s.status }}">{{ s.status.replace("_", " ") }}</span>
             {% if s.waiting_for %}<div class="muted small">waiting for: {{ s.waiting_for | join(", ") }}</div>{% endif %}
             {% if s.results and s.status != "completed" %}<div class="muted small">results of run {{ s.results.run_id }}</div>{% endif %}
+            {% if s.results and s.results.motion_filtered %}<div class="muted small" title="the clusters the motion regression lost are not counted, and a cell that lost all its clusters counts as a cell without clusters">kept clusters only ({{ s.results.clusters_lost }} lost left out)</div>{% endif %}
+            {% if s.results and s.results.motion_warning %}<div class="small" style="color: var(--wait-fg)">{{ s.results.motion_warning }}</div>{% endif %}
             {% if s.results and not excluded.error and s.results.excluded_segments != excluded.segments %}<div class="small" style="color: var(--wait-fg)">made with other excluded segments: run it again</div>{% endif %}
             {% if s.results_warning %}<div class="muted small">{{ s.results_warning }}</div>{% endif %}
             {% if analysis_ready and s.status not in ("running", "pending", "waiting", "queued") %}<div><button class="secondary small" type="submit" form="run-analysis-form" name="hypothesis" value="{{ s.name }}">{{ "Rerun" if s.status != "not_run" else "Run" }}</button></div>{% endif %}
           </td>
-          {% endif %}
-          {% if r and r.pooled %}
-          <td>{{ name }}</td>
+          {% if r and s.results.pooled %}
           <td colspan="3" class="muted">one test for the whole experiment: {{ r.spikes }} spikes of all cells pooled{% if r.motion == "motion_suspected" %} <span title="the pooled spikes line up with image motion">(motion?)</span>{% endif %}</td>
           <td class="num">{{ r.significant_clusters }} of {{ r.clusters }} clusters</td>
-          <td class="num">&ndash;</td><td class="num">&ndash;</td>
+          <td class="num">&ndash;</td><td class="num">&ndash;</td><td class="num">&ndash;</td>
           {% elif r %}
-          <td>{{ name }}</td>
           <td class="num">{{ r.cells_tested }}</td>
           <td class="num">{{ r.cells_few_spikes }}</td>
           <td class="num">{{ "%g"|format(r.spikes_median) if r.spikes_median is not none else "&ndash;"|safe }}</td>
           <td class="num">{{ r.cells_significant }}{% if r.cells_significant_motion_suspected %} <span class="muted small" title="significant cells whose spikes line up with image motion">({{ r.cells_significant_motion_suspected }} motion?)</span>{% endif %}</td>
-          <td class="num">{{ "%.1f"|format(r.cells_expected_by_chance) }}</td>
+          <td class="num">{{ r.clusters if r.clusters is not none else "&ndash;"|safe }}</td>
+          <td class="num" title="{{ r.result_types_tested }} result type{{ 's' if r.result_types_tested != 1 }} tested: the chance of a cell having a cluster in at least one of them is {{ '%.3f'|format(r.chance_rate) }} (as if they were independent: an upper limit)">{{ "%.1f"|format(r.cells_expected_by_chance) }}</td>
           <td class="num">{{ r.p_versus_chance|pval }}</td>
           {% else %}
           <td colspan="7" class="muted">{% if s.status == "not_run" %}not run yet{% else %}no results yet{% endif %}</td>
           {% endif %}
         </tr>
-        {% endfor %}
         {% endfor %}
       </tbody>
     </table>
@@ -86,6 +85,41 @@
   <div class="callout warn">{{ n_tests }} tests (hypothesis &times; result type) were run on this experiment. The more tests, the more cells come out significant by chance: compare each count with the "expected by chance" of its own row, and treat a single significant cell as a lead, not a result.</div>
   {% endif %}
 </section>
+
+{% for control in controls %}
+<section class="panel" id="motion-control-{{ control.name }}">
+  <div class="panel-head">
+    <div>
+      <h2>Motion control: {{ control.name }}</h2>
+      <p class="muted small">The same STA on the astro movie with the motion regressed out. Clusters: kept, weakened (mass below half), lost (no match after the regression), new (only after it).</p>
+    </div>
+  </div>
+  {% if control.message %}
+  <div class="empty">{{ control.message }}</div>
+  {% else %}
+  {% if control.stale %}<div class="callout warn">{{ control.stale }}</div>{% endif %}
+  <div class="table-wrap">
+    <table>
+      <thead><tr>
+        <th>Result type</th><th class="num">Cells tested</th><th class="num">Significant cells</th><th class="num">Significant after regression</th>
+        <th class="num">Kept</th><th class="num">Weakened</th><th class="num">Lost</th><th class="num">New</th>
+      </tr></thead>
+      <tbody>
+        {% for row in control.rows %}
+        <tr>
+          <td>{{ row.result_type }}</td>
+          <td class="num">{{ row.cells_tested if row.cells_tested is not none else "&ndash;"|safe }}</td>
+          <td class="num">{{ row.significant_original if row.significant_original is not none else "&ndash;"|safe }}</td>
+          <td class="num">{{ row.significant_regressed if row.significant_regressed is not none else "&ndash;"|safe }}</td>
+          <td class="num">{{ row.kept }}</td><td class="num">{{ row.weakened }}</td><td class="num">{{ row.lost }}</td><td class="num">{{ row.new }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% endif %}
+</section>
+{% endfor %}
 
 <section class="panel" id="anatomy-clusters-panel">
   <div class="panel-head">

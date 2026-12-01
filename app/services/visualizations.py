@@ -5,10 +5,10 @@ from pathlib import Path
 
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont
-from scipy.ndimage import binary_erosion
+from scipy.ndimage import binary_dilation, binary_erosion
 
 from app.db import run_repository
-from app.services import caches, polarity
+from app.services import caches, motion_control, polarity
 from app.services.runs import run_dir
 from app.services.suite2p_data import experiment_stat_cells
 from app.settings import Settings
@@ -29,6 +29,7 @@ RESULT_ORDER = {
     "behavioral_inactive": 3,
 }
 NEURON_COLOR = "#f7d154"
+MOTION_LOST_COLOR = "#b9c1c9"  # a cluster that is gone with the motion regressed out (cell_results.js draws its trace in the same grey)
 PANEL = "#0b0f14"
 
 
@@ -58,7 +59,8 @@ def _image_response(image: Image.Image) -> BytesIO:
     return bio
 
 
-def _overlay_mask_pixels(base: Image.Image, mask: np.ndarray, color: str, alpha: float = 0.9) -> Image.Image:
+def _overlay_mask_pixels(base: Image.Image, mask: np.ndarray, color: str, alpha: float = 0.9, halo: str | None = None) -> Image.Image:
+    """`base` with the outline of `mask` drawn in `color`; with a `halo` colour the outline has a one-pixel border of it on both sides, to stand out on a picture of its own colour."""
     if mask is None or not np.asarray(mask).any():
         return base
     if np.asarray(mask).shape != (base.height, base.width):
@@ -67,11 +69,14 @@ def _overlay_mask_pixels(base: Image.Image, mask: np.ndarray, color: str, alpha:
     outline = mask & ~binary_erosion(mask)
     if not outline.any():
         outline = mask
-    rgba = np.zeros((outline.shape[0], outline.shape[1], 4), dtype=np.uint8)
-    color = color.lstrip("#")
-    rgba[..., :3] = tuple(int(color[i : i + 2], 16) for i in (0, 2, 4))
-    rgba[..., 3] = (outline.astype(np.float32) * 255 * float(alpha)).astype(np.uint8)
-    return Image.alpha_composite(base.convert("RGBA"), Image.fromarray(rgba, mode="RGBA"))
+    result = base.convert("RGBA")
+    for shown, shade in (([(binary_dilation(outline), halo)] if halo else []) + [(outline, color)]):
+        rgba = np.zeros((shown.shape[0], shown.shape[1], 4), dtype=np.uint8)
+        shade = shade.lstrip("#")
+        rgba[..., :3] = tuple(int(shade[i : i + 2], 16) for i in (0, 2, 4))
+        rgba[..., 3] = (shown.astype(np.float32) * 255 * float(alpha)).astype(np.uint8)
+        result = Image.alpha_composite(result, Image.fromarray(rgba, mode="RGBA"))
+    return result
 
 
 def draw_scale_bar(image: Image.Image, um_per_px: float, left: int = 12) -> Image.Image:
@@ -175,14 +180,17 @@ def cell_result_cards(settings: Settings, neuron_row, step: str) -> list[dict]:
     ValueError when the pixel size cannot be read from Experiment.xml."""
     _, _, rows = _result_rows(settings, neuron_row, step)
     fps, pixel_um = read_frame_rate(neuron_row["source_path"]), read_pixel_size_um(neuron_row["source_path"])
+    statuses = motion_control.cluster_motion_status(settings, neuron_row, step)
     cards = []
     for row in rows.itertuples():
         effect, t_rel, clusters, meta = _load_result(row.path)
         found = []
         for record in cluster_records(effect, t_rel, clusters, meta):
             mask = record.pop("mask")
+            after = statuses.get(motion_control.cluster_key(row.result_type, record["sign"], record["p"], record["mass"]))  # what became of it with the motion regressed out
             found.append({
                 **record, "polarity": polarity.polarity_from_sign(record["sign"]), "n_px": int(mask.sum()),
+                "motion_status": None if after is None else after["status"], "regressed": None if after is None else after["regressed"],
                 "area_um2": round(int(mask.sum()) * um_per_pixel(pixel_um, int(meta["spatial_bin"])) ** 2, 1),  # a pixel of the result is a block of recorded pixels
                 "t": [round(float(v), 2) for v in record["t"]], "trace": [round(float(v), 5) for v in record["trace"]],
             })
@@ -193,8 +201,9 @@ def cell_result_cards(settings: Settings, neuron_row, step: str) -> list[dict]:
     return cards
 
 
-def _map_image(paths, stat_cells, cell_id: int, result) -> Image.Image | None:
-    """The mean image of a result (cropped for the anatomy result) with its significant clusters (sign colours) and the cell outline drawn on it."""
+def _map_image(paths, stat_cells, cell_id: int, result, lost: frozenset = frozenset(), result_type: str = "") -> Image.Image | None:
+    """The mean image of a result (cropped for the anatomy result) with its significant clusters (sign colours; grey for the keys in `lost`, the clusters that are gone with the motion
+    regressed out) and the cell outline drawn on it."""
     effect, _, clusters, meta = result
     spatial_bin = int(meta["spatial_bin"])
     mean_img = _astro_mean_image(paths, spatial_bin)  # the saved mean image: a page never reads a movie to build a view
@@ -210,7 +219,8 @@ def _map_image(paths, stat_cells, cell_id: int, result) -> Image.Image | None:
     for cluster, mask in clusters:
         shown = _display_cluster_mask(mask, mean_img.shape, shown_img.shape, crop)
         if shown is not None:
-            image = _overlay_mask_pixels(image, shown, _cluster_color(cluster), 0.95)
+            gone = motion_control.cluster_key(result_type, cluster["sign"], cluster["p_value"], cluster["mass"]) in lost
+            image = _overlay_mask_pixels(image, shown, MOTION_LOST_COLOR if gone else _cluster_color(cluster), 0.95, halo=PANEL if gone else None)  # a grey outline needs a dark border on the grey mean image
     return _overlay_mask_pixels(image, shown_neuron, NEURON_COLOR, 0.95)
 
 
@@ -225,7 +235,8 @@ def render_result_map(settings: Settings, neuron_row, step: str, result_type: st
         if match.empty:
             return _message("STA map", f"This cell has no '{result_type}' result in this run.")
         row = next(match.itertuples())
-        key = ("map", int(sta_run["id"]), int(neuron_row["pipeline_neuron_id"]), result_type, int(row.version), int(Path(row.path).stat().st_mtime_ns), polarity.RAW_TO_BIOLOGICAL)
+        lost = frozenset(key for key, after in motion_control.cluster_motion_status(settings, neuron_row, step).items() if after["status"] == g.MOTION_LOST and key[0] == result_type)
+        key = ("map", int(sta_run["id"]), int(neuron_row["pipeline_neuron_id"]), result_type, int(row.version), int(Path(row.path).stat().st_mtime_ns), polarity.RAW_TO_BIOLOGICAL, lost)
         cached = caches.STA_SUMMARY_PNG.get(key)
         if cached is not None:
             return BytesIO(cached)
@@ -236,7 +247,7 @@ def render_result_map(settings: Settings, neuron_row, step: str, result_type: st
         except (OSError, ValueError, IndexError, KeyError) as exc:
             return _message("STA map", f"Could not read Suite2p outlines: {exc}")
         result = _load_result(row.path)
-        image = _map_image(paths, stat_cells, int(neuron_row["pipeline_neuron_id"]), result)
+        image = _map_image(paths, stat_cells, int(neuron_row["pipeline_neuron_id"]), result, lost, result_type)
         if image is None:
             return _message("STA map", "The mean image of this result is missing.")
         um_per_px = um_per_pixel(read_pixel_size_um(source_path), int(result[3]["spatial_bin"]))  # a pixel of the map is a block of recorded pixels
@@ -246,6 +257,44 @@ def render_result_map(settings: Settings, neuron_row, step: str, result_type: st
     caches.STA_SUMMARY_PNG.put(key, response.getvalue())
     response.seek(0)
     return response
+
+
+R2_STOPS = np.array([[68, 1, 84], [59, 82, 139], [33, 145, 140], [94, 201, 98], [253, 231, 37]], dtype=np.float32)  # the colours of R^2 from 0 up to the top of the scale (dark violet to yellow)
+
+
+def render_motion_r2_map(settings: Settings, experiment_id: int, source_path: str, neuron_row=None, step: str | None = None) -> BytesIO:
+    """The map of the variance explained by motion in every pixel (the motion regression) of the experiment folder `source_path`; for a cell (`neuron_row`, with the hypothesis `step`) also its ROI
+    (yellow) and the clusters it had before the regression (sign colours) outlined on it. The scale runs from 0 to the 99.5th percentile of the map, written on the picture; the scale bar is in
+    micrometres."""
+    try:
+        clusters = [] if neuron_row is None else motion_control.cell_comparison_clusters(settings, neuron_row, step)[0]
+        regression = motion_control.motion_r2(settings, experiment_id, source_path)
+        r2, valid = regression["r2"], regression["valid"]
+        top = max(0.05, float(np.percentile(r2[valid], 99.5)))
+        position = np.clip(r2 / top, 0, 1) * (len(R2_STOPS) - 1)
+        below = np.minimum(np.floor(position).astype(int), len(R2_STOPS) - 2)
+        colours = (R2_STOPS[below] * (1 - (position - below)[..., None]) + R2_STOPS[below + 1] * (position - below)[..., None]).astype(np.uint8)
+        colours[~valid] = (11, 15, 20)  # the border the registration moved in is not analysed: dark, like the tile around the map
+        image = Image.fromarray(colours, mode="RGB").convert("RGBA")
+        for cluster in clusters:
+            if cluster["original"] is not None:
+                mask = np.zeros(r2.shape, dtype=bool)
+                mask[np.asarray(cluster["original"]["ys"], dtype=int), np.asarray(cluster["original"]["xs"], dtype=int)] = True
+                image = _overlay_mask_pixels(image, mask, polarity.polarity_color(polarity.polarity_from_sign(cluster["sign"])), 0.95)
+        if neuron_row is not None and int(neuron_row["pipeline_neuron_id"]) >= 0:  # a pooled result has no cell
+            image = _overlay_mask_pixels(image, suite2p_roi_mask(int(neuron_row["pipeline_neuron_id"]), experiment_stat_cells(source_path), r2.shape, 1), NEURON_COLOR, 0.95)
+        tile = _fit_tile(image, (MAP_SIZE, MAP_SIZE), um_per_pixel(read_pixel_size_um(source_path), 1))
+    except (FileNotFoundError, ValueError, OSError, IndexError) as exc:  # a saved result or the pixel size is missing, or a cluster does not fit the map: the picture says so
+        return _message("Variance explained by motion", str(exc))
+    draw = ImageDraw.Draw(tile)
+    left, base, width = MAP_SIZE - 150, MAP_SIZE - 28, 130
+    for column in range(width):
+        along = column / (width - 1) * (len(R2_STOPS) - 1)
+        index = min(int(along), len(R2_STOPS) - 2)
+        draw.line((left + column, base, left + column, base + 9), fill=tuple(int(v) for v in R2_STOPS[index] * (1 - (along - index)) + R2_STOPS[index + 1] * (along - index)))
+    draw.text((left, base - 4), "0", fill="#ffffff", font=_font(14), stroke_width=2, stroke_fill=PANEL, anchor="ls")
+    draw.text((left + width, base - 4), f"R² {top:.2f}", fill="#ffffff", font=_font(14), stroke_width=2, stroke_fill=PANEL, anchor="rs")
+    return _image_response(tile)
 
 
 MOTION_SERIES_LABELS = {

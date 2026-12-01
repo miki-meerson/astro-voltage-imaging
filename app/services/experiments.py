@@ -8,7 +8,7 @@ import re
 import shutil
 
 from app.db import experiment_repository as repo, run_repository
-from app.services.runs import ACTIVE_STATUSES, STA_RESULT_TYPES, STEPS, create_run, feeding_steps, hypothesis_for, launch_run, sta_steps
+from app.services.runs import ACTIVE_STATUSES, STA_RESULT_TYPES, STEPS, create_run, feeding_steps, hypothesis_for, launch_run, motion_sta_steps, sta_steps
 from app.services.suite2p_data import experiment_stat_cells, forget_suite2p
 from app.settings import Settings
 from utils.file_utils import path_within
@@ -18,7 +18,7 @@ from utils.thorsync_utils import find_ts_h5_files, list_h5_datasets
 from utils.paths_utils import PathKind, path_for
 from utils import globals_utils as g
 
-ANALYSIS_STEPS = tuple(step for step in STEPS if step != g.PREPROCESSING_STEP)  # the steps that need the confirmed Suite2p cells
+ANALYSIS_STEPS = tuple(step for step in STEPS if step not in (g.PREPROCESSING_STEP, g.MOTION_REGRESSION_STEP))  # the steps that need the confirmed Suite2p cells (the motion regression needs the movies only)
 STARTED_STATUSES = ("pending", "queued", "running")  # the statuses of a run that has a job or is about to start one
 PAST_PREPROCESSING = (repo.STAGE_PREPROCESSING_REVIEW, repo.STAGE_AWAITING_SUITE2P, repo.STAGE_ANALYSIS_READY)  # the stages of an experiment whose preprocessing results exist
 FEEDING_STEP_ORDER = (g.SPIKE_STEP, g.BEHAVIOR_STEP, g.ANATOMY_STEP)  # the steps start_analysis may create, in the order they are created
@@ -187,7 +187,7 @@ def start_analysis(settings: Settings, experiment_id: int, result_types, sta_opt
     Needs the analysis-ready stage. Creates the feeding steps (spike, behavior, and anatomy when marked) that have no completed run and no run in
     progress yet: a completed run is never replaced (edited spike labels must stay). Then creates one STA run per hypothesis (not for a hypothesis
     that already has a run in progress), with the hypothesis settings and the marked result types: 'pending' and launched at once when every
-    feeding step has completed, else 'waiting' (_launch_sta_if_ready in runs.py starts it when the last feeding step completes).
+    feeding step has completed, else 'waiting' (launch_waiting_runs in runs.py starts it when the last feeding step completes).
     sta_options: extra STA parameters of the request (for example the spatial bins); the hypothesis settings win over them.
     hypotheses: the names of the hypotheses to run (None: all of them); a rerun of one hypothesis passes its name."""
     stage = repo.workflow_stage_of(settings, experiment_id)
@@ -216,11 +216,15 @@ def start_analysis(settings: Settings, experiment_id: int, result_types, sta_opt
     return feeding + sta
 
 
+def _require_analysis_ready(settings: Settings, experiment_id: int, label: str) -> None:
+    if repo.workflow_stage_of(settings, experiment_id) != repo.STAGE_ANALYSIS_READY:
+        raise ValueError(f"{label} can run only after preprocessing and Suite2p have been confirmed.")
+
+
 def _start_cluster_step(settings: Settings, experiment_id: int, step: str, label: str, needs: str, needs_text: str) -> int:
     """Start a cluster step that reads the saved results of the step `needs` by hand (also for an experiment whose other steps are all done); returns the run id. Needs the confirmed
     Suite2p cells and a completed run of `needs`; a run of the step already in progress is not doubled."""
-    if repo.workflow_stage_of(settings, experiment_id) != repo.STAGE_ANALYSIS_READY:
-        raise ValueError(f"{label} can run only after preprocessing and Suite2p have been confirmed.")
+    _require_analysis_ready(settings, experiment_id, label)
     if step in run_repository.steps_with_status(settings, experiment_id, ACTIVE_STATUSES):
         raise ValueError(f"{label} is already running for this experiment.")
     if needs not in run_repository.steps_with_status(settings, experiment_id, ("completed",)):
@@ -242,6 +246,73 @@ def start_decomposition(settings: Settings, experiment_id: int) -> int:
 def start_snapt(settings: Settings, experiment_id: int) -> int:
     """Start the SNAPT propagation maps of the experiment by hand; needs a completed PCA / ICA run."""
     return _start_cluster_step(settings, experiment_id, g.SNAPT_STEP, "SNAPT", g.DECOMPOSITION_STEP, "a completed PCA / ICA run: start it from the Overview tab first.")
+
+
+def start_motion_regression(settings: Settings, experiment_id: int) -> int:
+    """Start the motion regression control of the experiment by hand; needs the completed preprocessing (its corrected movies and applied shifts)."""
+    return _start_cluster_step(settings, experiment_id, g.MOTION_REGRESSION_STEP, "The motion regression", g.PREPROCESSING_STEP, "a completed preprocessing run.")
+
+
+def _motion_twin_params(settings: Settings, experiment_id: int, hypotheses=None) -> dict[str, dict]:
+    """{twin step: the parameters of its run} for the hypotheses with the motion control (None: all of them) that have no twin in progress. A twin runs with the settings of the newest
+    completed original run of its hypothesis, which must exist."""
+    known = {hypothesis_name(twin) for twin in motion_sta_steps()}
+    if not known:
+        raise ValueError("No hypothesis has the motion control: set motion_control: true for one in the hypothesis catalogue first.")
+    if hypotheses is not None and not set(hypotheses) <= known:
+        raise ValueError(f"No motion control for hypothesis: {', '.join(sorted(set(hypotheses) - known))} (the hypotheses with one: {', '.join(sorted(known)) or 'none'}).")
+    in_progress = run_repository.steps_with_status(settings, experiment_id, ACTIVE_STATUSES)
+    twins = {}
+    for twin in motion_sta_steps():
+        name = hypothesis_name(twin)
+        if (hypotheses is not None and name not in hypotheses) or twin in in_progress:
+            continue
+        original = run_repository.latest_run(settings, experiment_id, sta_step(name))
+        if original is None:
+            raise ValueError(f"The motion-regressed STA of '{name}' needs a completed STA Maps run of '{name}': run it from Run analysis first.")
+        twins[twin] = json.loads(original["parameters_json"])
+    return twins
+
+
+def start_motion_sta(settings: Settings, experiment_id: int, hypotheses=None) -> list[int]:
+    """Start the motion-regressed twin of the STA step of each hypothesis (None: all of them) by hand; returns the ids of the runs it created. A twin runs on the cleaned movie of the newest
+    completed motion regression, which must exist. A twin already in progress is not doubled."""
+    _require_analysis_ready(settings, experiment_id, "The motion-regressed STA")
+    if g.MOTION_REGRESSION_STEP not in run_repository.steps_with_status(settings, experiment_id, ("completed",)):
+        raise ValueError("The motion-regressed STA needs a completed motion regression: run it for this experiment first.")
+    run_ids = [create_run(settings, experiment_id, twin, params, backend="cluster") for twin, params in _motion_twin_params(settings, experiment_id, hypotheses).items()]
+    for run_id in run_ids:
+        launch_run(settings, run_id)
+    return run_ids
+
+
+def start_motion_control(settings: Settings, experiment_id: int) -> list[int]:
+    """Approve the original STA results of the hypotheses with the motion control and run the whole control without further clicks: the motion regression now, then (each as soon as what it waits
+    for completes, see runs.launch_waiting_runs) the motion-regressed twin of every such hypothesis, then the comparison. Needs a completed STA run of each of those hypotheses. A step already in
+    progress is not doubled; returns the ids of the runs it created."""
+    _require_analysis_ready(settings, experiment_id, "The motion control")
+    twins = _motion_twin_params(settings, experiment_id)  # raises when no hypothesis has the control or an original run is missing, before anything is created
+    active = run_repository.steps_with_status(settings, experiment_id, ACTIVE_STATUSES)
+    run_ids = [] if g.MOTION_REGRESSION_STEP in active else [start_motion_regression(settings, experiment_id)]
+    run_ids += [create_run(settings, experiment_id, twin, params, backend="cluster", status="waiting") for twin, params in twins.items()]
+    if g.MOTION_COMPARISON_STEP not in active:
+        run_ids.append(create_run(settings, experiment_id, g.MOTION_COMPARISON_STEP, {}, backend="local", status="waiting"))
+    return run_ids
+
+
+def start_motion_comparison(settings: Settings, experiment_id: int) -> int:
+    """Start the motion comparison of the experiment by hand (it runs here, on the saved cluster summaries); needs a completed STA run and a completed motion-regressed STA run of every
+    hypothesis that has the motion control. A comparison already in progress is not doubled."""
+    completed = run_repository.steps_with_status(settings, experiment_id, ("completed",))
+    needed = [step for twin in motion_sta_steps() for step in (sta_step(hypothesis_name(twin)), twin)]
+    if not needed or not set(needed) <= completed:
+        raise ValueError("The motion comparison needs a completed STA Maps run and a completed motion-regressed STA run of every hypothesis with the motion control"
+                         + (f" (still missing: {', '.join(sorted(set(needed) - completed))})." if needed else " (no hypothesis has it)."))
+    if g.MOTION_COMPARISON_STEP in run_repository.steps_with_status(settings, experiment_id, ACTIVE_STATUSES):
+        raise ValueError("The motion comparison is already running for this experiment.")
+    run_id = create_run(settings, experiment_id, g.MOTION_COMPARISON_STEP, {}, backend="local")
+    launch_run(settings, run_id)
+    return run_id
 
 
 def start_spike_detection(settings: Settings, experiment_id: int) -> int:

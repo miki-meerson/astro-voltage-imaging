@@ -10,15 +10,20 @@
       <label class="check"><input type="checkbox" name="significant" value="1" {% if only_significant %}checked{% endif %} onchange="this.form.submit()"> significant only</label>
       <label class="check" title="Cells with a significant cluster in the anatomy result type"><input type="checkbox" name="anatomy" value="1" {% if only_anatomy %}checked{% endif %} onchange="this.form.submit()"> anatomy significant only</label>
     </form>
+    {% if motion_warning %}<div class="muted small" style="color: var(--wait-fg)">{{ motion_warning }}</div>{% endif %}
     <div class="table-wrap" style="margin-top:8px">
       <table>
-        <thead><tr><th>Cell</th><th class="num">Spikes</th><th class="num" title="significant clusters, all result types">Clusters</th><th>ROI type</th><th></th></tr></thead>
+        <thead><tr><th>Cell</th><th class="num">Spikes</th><th class="num" title="significant clusters, all result types{% if motion_filtered %}: those kept with the motion regressed out / all that were found{% endif %}">Clusters</th><th>ROI type</th><th></th></tr></thead>
         <tbody>
           {% for cell in cells %}
           <tr{% if selected and selected.cell == cell.cell %} class="selected"{% endif %}>
             <td><a href="{{ url_for('experiment_cells', experiment_id=exp.id, cell=cell.cell, **keep) }}">{% if pooled %}All cells pooled{% else %}Cell {{ cell.cell }}{% endif %}</a></td>
             <td class="num">{{ cell.spikes if cell.spikes is defined else "" }}</td>
-            <td class="num">{{ cell.clusters if cell.clusters is defined else "" }}</td>
+            <td class="num">
+              {% if cell.clusters is not defined %}
+              {% elif motion_filtered %}<span class="{{ 'muted' if not cell.clusters }}" title="{{ cell.clusters }} of the {{ cell.clusters_total }} clusters found are kept with the motion regressed out">{{ cell.clusters }}<span class="muted">/{{ cell.clusters_total }}</span></span>
+              {% else %}{{ cell.clusters }}{% endif %}
+            </td>
             <td>{{ cell.roi_type or "" }}</td>
             <td>
               {% if cell.group_size %}<span class="chip" title="a group of {{ cell.group_size }} ROIs merged into this one cell (ROI groups tab of the Preprocessing page)">group &times;{{ cell.group_size }}</span>{% endif %}
@@ -98,7 +103,7 @@
           <canvas class="result-plot" data-card="{{ loop.index0 }}"></canvas>
           <div class="cluster-list">
             {% for cluster in card.clusters %}
-            <div class="cluster-row"><span class="sign {{ 'dep' if cluster.polarity == 'depolarizing' else 'hyper' }}">{{ cluster.polarity }}</span> {{ "%+.2f"|format(cluster.first_rel / card.fps) }} &hellip; {{ "%+.2f"|format(cluster.last_rel / card.fps) }} s &middot; p {{ cluster.p|pval }} &middot; {{ cluster.area_um2|round|int }} &micro;m&sup2;</div>
+            <div class="cluster-row"><span class="sign {{ 'dep' if cluster.polarity == 'depolarizing' else 'hyper' }}">{{ cluster.polarity }}</span>{% if cluster.motion_status %} <span class="chip {{ {'kept': 'completed', 'weakened': 'warn', 'lost': 'off'}[cluster.motion_status] }}" title="with the motion regressed out (dashed trace)">{{ cluster.motion_status }}</span>{% endif %} {{ "%+.2f"|format(cluster.first_rel / card.fps) }} &hellip; {{ "%+.2f"|format(cluster.last_rel / card.fps) }} s &middot; p {{ cluster.p|pval }} &middot; {{ cluster.area_um2|round|int }} &micro;m&sup2;</div>
             {% else %}
             <div class="cluster-row">{{ card.n_peaks }} spikes &middot; no significant cluster</div>
             {% endfor %}
@@ -259,6 +264,56 @@
       {% else %}
       <div class="empty">{{ motion_message }}</div>
       {% endif %}
+
+      <h3>Motion regression</h3>
+      {% if control %}
+      <script type="application/json" id="motion-control-data">{{ control|tojson }}</script>
+      {% if control.stale %}<div class="callout warn">{{ control.stale }}</div>{% endif %}
+      <div class="cell-chips">
+        <span class="chip completed" title="clusters that stay significant with the motion regressed out">{{ control.counts.kept }} kept</span>
+        <span class="chip {{ 'warn' if control.counts.weakened else 'off' }}" title="clusters whose mass fell below half">{{ control.counts.weakened }} weakened</span>
+        <span class="chip off" title="clusters the test does not find significant any more with the motion regressed out (their trace may still be there)">{{ control.counts.lost }} lost</span>
+        <span class="chip off" title="clusters only the regressed run has">{{ control.counts.new }} new</span>
+      </div>
+      <div class="toolbar">
+        <label class="field">Show
+          <select id="motion-status">
+            <option value="">All clusters</option>
+            {% for status in ["kept", "weakened", "lost", "new"] %}<option value="{{ status }}">Only {{ status }} ({{ control.counts[status] }})</option>{% endfor %}
+          </select>
+        </label>
+      </div>
+      <div class="results">
+        <div class="card">
+          <div class="card-head">
+            <b>Variance explained by motion</b>
+            <span class="chip off" title="median over all pixels of the field">R&sup2; median {{ "%.3f"|format(control.regression.r2_median) }}</span>
+          </div>
+          {% if not pooled %}<img class="map" src="/neurons/{{ selected.id }}/motion-r2.png?h={{ selected_hypothesis }}&run={{ control.run_id }}" alt="Variance explained by motion, with the clusters of cell {{ selected.cell }}">{% endif %}
+          <canvas class="result-plot motion-control-hist"></canvas>
+        </div>
+        {% for cluster in control.clusters %}
+        <div class="card" data-status="{{ cluster.status }}">
+          <div class="card-head">
+            <b>{{ cluster.result_type|replace("_", " ")|title }}</b>
+            <span class="sign {{ 'dep' if cluster.polarity == 'depolarizing' else 'hyper' }}">{{ cluster.polarity }}</span>
+            <span class="chip {{ {'kept': 'completed', 'weakened': 'warn', 'lost': 'off', 'new': 'off'}[cluster.status] }}">{{ cluster.status }}</span>
+          </div>
+          <canvas class="result-plot motion-control-plot" data-control="{{ loop.index0 }}"></canvas>
+          <div class="cluster-row">
+            {% if cluster.status == "lost" %}
+            {% if cluster.candidate %}after: p {{ cluster.candidate.p|pval }}, mass {{ "%.0f"|format(cluster.candidate.mass) }} (was {{ "%.0f"|format(cluster.original.mass) }}), {{ cluster.candidate.n_px }} px (was {{ cluster.original.n_px }})
+            {% else %}no cluster at all after the regression (was p {{ cluster.original.p|pval }}, mass {{ "%.0f"|format(cluster.original.mass) }}, {{ cluster.original.n_px }} px){% endif %}
+            {% elif cluster.status == "new" %}p {{ cluster.twin.p|pval }}, mass {{ "%.0f"|format(cluster.twin.mass) }}, {{ cluster.twin.n_px }} px; no cluster before
+            {% else %}mass &times;{{ "%.2f"|format(cluster.mass_ratio) }} &middot; {{ cluster.original.n_px }} &rarr; {{ cluster.twin.n_px }} px{% endif %}
+            &middot; R&sup2; {{ "%.3f"|format(cluster.r2) }}
+          </div>
+        </div>
+        {% endfor %}
+      </div>
+      {% else %}
+      <div class="empty">{{ control_message }}</div>
+      {% endif %}
     </section>
 
     {% if not pooled %}
@@ -284,6 +339,7 @@
 <script src="{{ url_for('static', filename='js/time_axis.js') }}"></script>
 <script src="{{ url_for('static', filename='js/plot_canvas.js') }}"></script>
 <script src="{{ url_for('static', filename='js/cell_results.js') }}"></script>
+<script src="{{ url_for('static', filename='js/motion_control.js') }}"></script>
 {% if not pooled %}
 <script src="{{ url_for('static', filename='js/fov_outline.js') }}"></script>
 <script src="{{ url_for('static', filename='js/sta_movie.js') }}"></script>

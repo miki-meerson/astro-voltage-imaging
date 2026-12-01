@@ -61,6 +61,10 @@ SUITE2P_STAT = LRUCache(16, "suite2p_stat")             # key: experiment folder
 SUITE2P_ROIS = LRUCache(16, "suite2p_rois")             # key: experiment folder -> iscell and the stats of every ROI (small); see suite2p_data.py
 ROI_FOV_PNG = LRUCache(8, "roi_fov_png")                # key: (mean image file, mtime_ns) -> the field of view the ROI and cluster pages draw on, PNG bytes
 CLUSTER_MAP = LRUCache(8, "cluster_map")                # key: (cluster map summary file, mtime_ns) -> the saved summary, ready for the page (small)
+MOTION_COMPARISON = LRUCache(4, "motion_comparison_clusters")      # key: (comparison file, mtime_ns) -> the clusters of a hypothesis before and after the motion regression, as saved (small)
+MOTION_R2 = LRUCache(4, "motion_r2")                    # key: (R2 file, mtime_ns) -> the R2 map of the motion regression with its histogram (about 1 MB)
+DISTINCT_CLUSTERS = LRUCache(16, "distinct_clusters")      # key: (cluster map summary file, mtime_ns, the lost clusters left out) -> the number of clusters that are not the same cluster found by two result types (an int)
+MOTION_TWIN_SOURCES = LRUCache(8, "motion_twin_sources")  # key: the twin run's folder -> the runs it was made from, as its job saved them (a few names)
 SUITE2P_CONTEXT = LRUCache(3, "suite2p_context")        # key: experiment folder -> stats + fluorescence matrices (tens of MB): only the last 3 experiments
 
 

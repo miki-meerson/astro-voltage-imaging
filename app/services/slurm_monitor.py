@@ -9,7 +9,7 @@ import time
 from app.cluster import client
 from app.db import run_repository
 from app.services.preprocessing import save_state, submit_preprocessing_step
-from app.services.runs import output_manifest, prune_superseded_runs
+from app.services.runs import launch_waiting_runs, output_manifest, prune_superseded_runs
 from app.settings import Settings
 from utils import globals_utils as g
 from utils.file_utils import read_json
@@ -148,7 +148,7 @@ def _copy_remote_log(settings: Settings, remote_log_path: str, local_path: Path)
 
 
 def poll_slurm_once(settings: Settings) -> int:
-    runs = [run for pattern in (f"{g.STA_STEP_PREFIX}%", g.DECOMPOSITION_STEP, g.SNAPT_STEP, g.ONEP_STA_STEP, g.ONEP_TRACE_STEP) for run in run_repository.active_cluster_runs(settings, pattern)]  # every hypothesis step, the decomposition, SNAPT, the 1P STA and the 1P ROI traces
+    runs = [run for pattern in (f"{g.STA_STEP_PREFIX}%", f"{g.STA_MOTION_STEP_PREFIX}%", g.MOTION_REGRESSION_STEP, g.DECOMPOSITION_STEP, g.SNAPT_STEP, g.ONEP_STA_STEP, g.ONEP_TRACE_STEP) for run in run_repository.active_cluster_runs(settings, pattern)]  # every hypothesis step, the motion regression, the decomposition, SNAPT, the 1P STA and the 1P ROI traces
     changed = 0
     known = {}  # run id -> (job id, status, exit code, note) of the runs whose local log already says how they ended
     for run in runs:
@@ -181,6 +181,7 @@ def poll_slurm_once(settings: Settings) -> int:
             run_repository.finish_cluster_run(settings, run["id"], status, datetime.now().isoformat(timespec="seconds"), exit_code, manifest, note[-1000:])
             if status == "completed":
                 prune_superseded_runs(settings, run["id"])
+                launch_waiting_runs(settings, int(run["experiment_id"]))  # the runs that waited for this one (the motion control)
             changed += 1
     changed += poll_preprocessing_once(settings)
     return changed

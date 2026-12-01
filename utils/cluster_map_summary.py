@@ -121,9 +121,9 @@ def trace_dynamics(clusters: list[dict]) -> dict | None:
     return {"corr": np.round(corr, 4).tolist(), "linkage": tree.tolist()}
 
 
-def build_cluster_map_summary(sta_dir: str | Path, source_dir: str | Path, summary_csv: str | Path | None = None, log=None) -> dict:
-    """The summary dict (see the module text). Reads the result files of the cells that have a significant cluster (~1.5 s per file over the share) and the astro movie.
-    A run without any significant cluster gives empty lists. A missing csv, result file, movie or Suite2p file raises."""
+def build_cluster_map_summary(sta_dir: str | Path, source_dir: str | Path, summary_csv: str | Path | None = None, log=None, astro_movie_path: str | Path | None = None) -> dict:
+    """The summary dict (see the module text). Reads the result files of the cells that have a significant cluster (~1.5 s per file over the share) and the astro movie (the
+    experiment's, or `astro_movie_path` for a run on another movie). A run without any significant cluster gives empty lists. A missing csv, result file, movie or Suite2p file raises."""
     log = log or (lambda m: None)
     sta_dir = Path(sta_dir)
     folder = run_dir_of_sta_dir(sta_dir).name
@@ -142,7 +142,7 @@ def build_cluster_map_summary(sta_dir: str | Path, source_dir: str | Path, summa
                 cells[cell] = _cell_record(sta_dir, cell, found[0]["t"], g.ALL_GROUP if g.ALL_GROUP in result_types else result_type, suite2p, status.get(cell, g.MOTION_NOT_TESTED))
             log(f"{result_type} cell {cell}: {len(found)} clusters")
     if clusters:  # the movie the STA used, in its flipped polarity, for the traces around each individual spike
-        movie = read_astro_movie(str(path_for(PathKind.ASTRO_PB_MOVIE, source_dir)), as_memmap=True)
+        movie = read_astro_movie(str(astro_movie_path or path_for(PathKind.ASTRO_PB_MOVIE, source_dir)), as_memmap=True)
         for number, cluster in enumerate(clusters):
             _add_spike_traces(movie, cells[cluster["cell"]], cluster)
             log(f"cluster {number + 1} of {len(clusters)}: cell {cluster['cell']} {cluster['result_type']}")
@@ -152,10 +152,10 @@ def build_cluster_map_summary(sta_dir: str | Path, source_dir: str | Path, summa
     }
 
 
-def save_cluster_map_summary(sta_dir: str | Path, source_dir: str | Path, summary_csv: str | Path | None = None, log=None) -> Path:
+def save_cluster_map_summary(sta_dir: str | Path, source_dir: str | Path, summary_csv: str | Path | None = None, log=None, astro_movie_path: str | Path | None = None) -> Path:
     """Build the summary and save it as <sta_dir>/cluster_map_summary.json. What the STA job and tools.cluster_map_summary call."""
     path = path_for(PathKind.CLUSTER_MAP_SUMMARY, sta_dir)
-    write_json(path, build_cluster_map_summary(sta_dir, source_dir, summary_csv, log), indent=None)  # it holds a trace of every frame: compact
+    write_json(path, build_cluster_map_summary(sta_dir, source_dir, summary_csv, log, astro_movie_path), indent=None)  # it holds a trace of every frame: compact
     return path
 
 

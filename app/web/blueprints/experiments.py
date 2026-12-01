@@ -22,6 +22,10 @@ from app.services.experiments import (
     scan_parent,
     start_analysis,
     start_decomposition,
+    start_motion_comparison,
+    start_motion_control,
+    start_motion_regression,
+    start_motion_sta,
     start_snapt,
     validate_experiment,
 )
@@ -30,7 +34,7 @@ from app.services.global_trends import global_trends
 from app.services.hypothesis_summary import chosen_step, cluster_counts
 from app.services.run_views import STEP_LABELS
 from app.services.runs import pipeline_status
-from app.services.visualizations import render_result_map
+from app.services.visualizations import render_motion_r2_map, render_result_map
 from app.web.common import FlatBlueprint, get_settings, json_payload, movie_chunk_response, movie_meta_response
 from app.web.security import safe_next
 from utils import globals_utils as g
@@ -217,6 +221,37 @@ def _started_by_hand(start, title, experiment_id):
 @bp.post("/experiments/<int:experiment_id>/run-decomposition")
 def run_decomposition(experiment_id):
     return _started_by_hand(start_decomposition, "Decomposition Failed", experiment_id)
+
+
+@bp.post("/experiments/<int:experiment_id>/run-motion-control")
+def run_motion_control(experiment_id):
+    """Approve the original STA results: the regression, the twins and the comparison, one after the other."""
+    return _started_by_hand(start_motion_control, "Motion Control Failed", experiment_id)
+
+
+@bp.post("/experiments/<int:experiment_id>/run-motion-regression")
+def run_motion_regression(experiment_id):
+    return _started_by_hand(start_motion_regression, "Motion Regression Failed", experiment_id)
+
+
+@bp.post("/experiments/<int:experiment_id>/run-motion-sta")
+def run_motion_sta(experiment_id):
+    """The motion-regressed twins of the STA steps: of the hypotheses in the form's `hypothesis` fields, of all of them when there are none."""
+    return _started_by_hand(lambda settings, eid: start_motion_sta(settings, eid, request.form.getlist("hypothesis") or None), "Motion-regressed STA Failed", experiment_id)
+
+
+@bp.post("/experiments/<int:experiment_id>/run-motion-comparison")
+def run_motion_comparison(experiment_id):
+    return _started_by_hand(start_motion_comparison, "Motion Comparison Failed", experiment_id)
+
+
+@bp.get("/experiments/<int:experiment_id>/motion-r2.png")
+def experiment_motion_r2_map(experiment_id):
+    settings = get_settings()
+    exp = repo.experiment_row(settings, experiment_id)
+    if exp is None:
+        return render_template("error.html", title="Missing Experiment", message="Experiment not found"), 404
+    return send_file(render_motion_r2_map(settings, experiment_id, exp["source_path"]), mimetype="image/png")
 
 
 @bp.post("/experiments/<int:experiment_id>/run-snapt")

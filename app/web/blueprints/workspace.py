@@ -14,11 +14,12 @@ from app.db.run_repository import latest_run
 from app.services.cell_views import pooled_row
 from app.services.excluded_segments import excluded_segments, set_excluded_segments
 from app.services.experiments import start_spike_detection
-from app.services.hypothesis_summary import cell_table, chosen_step, hypothesis_status, hypothesis_summaries, waiting_for
+from app.services.hypothesis_summary import cell_table, chosen_step, hypothesis_motion_control, hypothesis_status, hypothesis_summaries, waiting_for
+from app.services.motion_control import cell_motion_control, motion_control_steps, motion_r2
 from app.services.roi_classes import roi_class_payload
 from app.services.roi_groups import merged_group_sizes
 from app.services.run_views import build_validation_rows, run_view, validation_all_ok
-from app.services.runs import STA_RESULT_TYPES, hypothesis_for, sta_steps, step_status
+from app.services.runs import STA_RESULT_TYPES, hypothesis_for, motion_sta_steps, sta_steps, step_status
 from app.services.spikes import current_suite2p_neurons, experiment_spike_review, spikes_edited_after_sta
 from app.services.visualizations import cell_motion, cell_result_cards
 from app.services.workspace import page_data
@@ -40,8 +41,13 @@ def experiment_overview(experiment_id):
     if data is None:
         return _missing()
     rows = build_validation_rows(json.loads(data["exp"]["validation_report"] or "{}"))
+    try:
+        regression = motion_r2(settings, experiment_id, data["exp"]["source_path"])
+        motion_overview, motion_message = {"run_id": regression["run_id"], "regression": regression["summary"], "hist": regression["hist"]}, ""
+    except (FileNotFoundError, ValueError) as exc:  # the regression has not been run, or its results do not fit the movie: say so in its panel
+        motion_overview, motion_message = None, str(exc)
     return render_template(
-        "overview.html", **data,
+        "overview.html", **data, motion_steps=motion_control_steps(settings, experiment_id), motion_overview=motion_overview, motion_message=motion_message,
         hypotheses=[hypothesis_status(settings, experiment_id, step) for step in sta_steps()],
         decomposition=step_status(settings, experiment_id, g.DECOMPOSITION_STEP), snapt=step_status(settings, experiment_id, g.SNAPT_STEP),
         result_types=STA_RESULT_TYPES, sta_defaults=dict(settings.defaults.get("sta", {})),
@@ -94,8 +100,14 @@ def experiment_hypotheses(experiment_id):
     except (FileNotFoundError, ValueError) as exc:  # no corrected movie to count the frames of, or a damaged file
         excluded = {"error": str(exc), "segments": [], "listed": [], "text": ""}
     summaries = hypothesis_summaries(settings, experiment_id)
-    n_tests = sum(len(summary["results"]["result_types"]) for summary in summaries if summary["results"])  # hypothesis x result type: each is one test per cell
-    return render_template("hypotheses.html", **data, summaries=summaries, selected=hypothesis_name(step), excluded=excluded, n_tests=n_tests, result_types=STA_RESULT_TYPES,
+    controls = []
+    for twin in motion_sta_steps():
+        try:
+            controls.append(hypothesis_motion_control(settings, experiment_id, hypothesis_name(twin)))
+        except (FileNotFoundError, ValueError) as exc:  # a hypothesis with the motion control whose results are not all made yet: its panel says what is missing
+            controls.append({"name": hypothesis_name(twin), "message": str(exc), "rows": [], "stale": None})
+    n_tests = sum(summary["results"]["n_result_types"] for summary in summaries if summary["results"])  # hypothesis x result type: each is one test per cell
+    return render_template("hypotheses.html", **data, summaries=summaries, controls=controls, selected=hypothesis_name(step), excluded=excluded, n_tests=n_tests, result_types=STA_RESULT_TYPES,
                            sta_defaults=dict(settings.defaults.get("sta", {})), analysis_ready=data["exp"]["workflow_stage"] == repo.STAGE_ANALYSIS_READY)
 
 
@@ -147,7 +159,7 @@ def experiment_cells(experiment_id):
     if pooled and table is not None:
         cells = [{"id": None, "cell": g.POOLED_CELL_ID, **table["cells"].get(g.POOLED_CELL_ID, {})}]
     selected = next((cell for cell in cells if cell["cell"] == wanted), None) if table is not None else None
-    sta_run, stale, cards, motion, motion_message = latest_run(settings, experiment_id, step), None, [], None, ""
+    sta_run, stale, cards, motion, motion_message, control, control_message = latest_run(settings, experiment_id, step), None, [], None, "", None, ""
     spike_run = latest_run(settings, experiment_id, g.SPIKE_STEP)
     if selected is not None:
         edited = None if pooled else spikes_edited_after_sta(settings, spike_run, sta_run, selected["cell"])
@@ -161,9 +173,13 @@ def experiment_cells(experiment_id):
             motion = cell_motion(settings, row, step)
         except (FileNotFoundError, ValueError) as exc:  # the cards can exist without the motion test (an older run), or the pixel size cannot be read: say so next to the test
             motion_message = str(exc)
+        try:
+            control = cell_motion_control(settings, row, step)
+        except (FileNotFoundError, ValueError) as exc:  # the control has not been run for this hypothesis, or its results do not fit: say so under the motion test
+            control_message = str(exc)
     map_base = f"/experiments/{experiment_id}/pooled-sta-map.png?h={hypothesis_name(step)}&type=" if pooled else (f"/neurons/{selected['id']}/sta-map.png?h={hypothesis_name(step)}&type=" if selected else "")
     return render_template("cells.html", **data, decomposition=step_status(settings, experiment_id, g.DECOMPOSITION_STEP), snapt=step_status(settings, experiment_id, g.SNAPT_STEP), hypotheses=[hypothesis_name(s) for s in sta_steps()], selected_hypothesis=hypothesis_name(step), cells=cells, message=message,
-                           selected=selected, pooled=pooled, map_base=map_base, sta_run=sta_run, stale=stale, cards=cards, motion=motion, motion_message=motion_message, only_significant=request.args.get("significant") == "1", only_anatomy=request.args.get("anatomy") == "1")
+                           selected=selected, pooled=pooled, motion_filtered=bool(table and table.get("motion_filtered")), motion_warning=table.get("motion_warning") if table else None, map_base=map_base, sta_run=sta_run, stale=stale, cards=cards, motion=motion, motion_message=motion_message, control=control, control_message=control_message, only_significant=request.args.get("significant") == "1", only_anatomy=request.args.get("anatomy") == "1")
 
 
 @bp.get("/experiments/<int:experiment_id>/runs")

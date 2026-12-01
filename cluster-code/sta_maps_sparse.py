@@ -56,6 +56,8 @@ SOURCE_HOME_DIR: Path | None = None
 SPIKE_RUN_DIR: Path | None = None
 BEHAVIOR_SEGMENTS_FILE: Path | None = None
 ANATOMY_CROP_PARAMS_FILE: Path | None = None
+ASTRO_MOVIE_FILE: Path | None = None  # a run on another astro movie than the experiment's (the motion-regressed twin): that movie, and the folder its binned copies are cached in
+CACHE_HOME_DIR: Path | None = None
 RUN_NAME = ""
 LINUX_SHARED_ROOT = Path("/ems/elsc-labs/adam-y/Adam-Lab-Shared")
 WINDOWS_SHARED_ROOT = Path(r"Z:\Adam-Lab-Shared")
@@ -143,7 +145,7 @@ def load_config(path_arg: str | None) -> dict:
 
 
 def apply_config(config: dict) -> None:
-    global HOME_DIR, SOURCE_HOME_DIR, SPIKE_RUN_DIR, BEHAVIOR_SEGMENTS_FILE, ANATOMY_CROP_PARAMS_FILE, RUN_NAME, SPATIAL_BIN, ANATOMY_SPATIAL_BIN, N_PERMUTATIONS, N_WORKERS, VOXEL_ALPHA, CLUSTER_ALPHA
+    global HOME_DIR, SOURCE_HOME_DIR, SPIKE_RUN_DIR, BEHAVIOR_SEGMENTS_FILE, ANATOMY_CROP_PARAMS_FILE, ASTRO_MOVIE_FILE, CACHE_HOME_DIR, RUN_NAME, SPATIAL_BIN, ANATOMY_SPATIAL_BIN, N_PERMUTATIONS, N_WORKERS, VOXEL_ALPHA, CLUSTER_ALPHA
     global CLUSTER_CONNECTIVITY, MIN_CLUSTER_SIZE, MIN_CLUSTER_MASS, MERGE_SIMILAR_CLUSTERS
     global MERGE_MAX_DISTANCE_PX, MERGE_MIN_TRACE_CORR, RNG_SEED, SAVE_BINNED_STA_MOVIES, SAVE_FIJI_TIFS
     global OVERWRITE, CELL_IDS, RESULT_TYPES, SUMMARY_CSV, HYPOTHESIS
@@ -157,6 +159,8 @@ def apply_config(config: dict) -> None:
     SPIKE_RUN_DIR = Path(config["spike_run_dir"]) if config.get("spike_run_dir") else None
     BEHAVIOR_SEGMENTS_FILE = Path(config["behavior_segments_path"]) if config.get("behavior_segments_path") else None
     ANATOMY_CROP_PARAMS_FILE = Path(config["anatomy_crop_params_path"]) if config.get("anatomy_crop_params_path") else None
+    ASTRO_MOVIE_FILE = Path(config["astro_movie_path"]) if config.get("astro_movie_path") else None
+    CACHE_HOME_DIR = Path(config["cache_home"]) if config.get("cache_home") else None
     RUN_NAME = str(config.get("run_name", ""))
     CELL_IDS = config.get("cell_ids", CELL_IDS)
     SPATIAL_BIN = int(config.get("spatial_bin", SPATIAL_BIN))
@@ -242,7 +246,7 @@ def behavior_segments_path() -> Path:
 
 def binned_movie_path(paths, spatial_bin: int | None = None) -> Path:
     bin_factor = SPATIAL_BIN if spatial_bin is None else int(spatial_bin)
-    return path_for(PathKind.BINNED_ASTRO_MOVIE, paths.home_dir, bin=bin_factor)
+    return path_for(PathKind.BINNED_ASTRO_MOVIE, paths.cache_home, bin=bin_factor)
 
 
 def movie_input_path(paths, spatial_bin: int | None = None) -> Path:
@@ -1495,7 +1499,8 @@ def main() -> None:
         RESULT_TYPES = (g.ALL_GROUP,)
     resolved_home = home_dir()
     resolved_source_home = source_home_dir()
-    paths = resolve_sta_paths(resolved_source_home, resolved_home)
+    paths = resolve_sta_paths(resolved_source_home, resolved_home, None if ASTRO_MOVIE_FILE is None else _resolve_shared_path(ASTRO_MOVIE_FILE),
+                              None if CACHE_HOME_DIR is None else _resolve_shared_path(CACHE_HOME_DIR))
     fps = read_frame_rate(resolved_source_home)
     pre, post, *windows = frame_windows(HYPOTHESIS, fps)
     silence = (seconds_to_frames(HYPOTHESIS["silence_before_seconds"], fps), seconds_to_frames(HYPOTHESIS["silence_after_seconds"], fps))
@@ -1666,7 +1671,7 @@ def main() -> None:
     if SAVE_CLUSTER_RESULTS and not HYPOTHESIS["pool_cells"]:  # the cluster map and the cluster traces panels read this file (made from the cells' result files) (a pooled hypothesis has one result for the whole experiment, no map of cells)
         print("Saving the cluster map summary for the experiment page ...", flush=True)
         try:
-            print(f"Cluster map summary saved to {save_cluster_map_summary(paths.sta_dir, resolved_source_home, summary_csv=summary_path, log=lambda m: print(m, flush=True))}")
+            print(f"Cluster map summary saved to {save_cluster_map_summary(paths.sta_dir, resolved_source_home, summary_csv=summary_path, log=lambda m: print(m, flush=True), astro_movie_path=paths.astro_movie_path)}")
         except (OSError, ValueError, KeyError) as exc:  # all STA results are already saved: a problem here must not fail the run
             print(f"WARNING: the cluster map summary was not written ({exc}). The cluster map and cluster traces panels need it: rerun STA Maps.", flush=True)
 

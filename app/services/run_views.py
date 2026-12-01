@@ -6,14 +6,16 @@ from pathlib import Path
 
 from app.services.runs import STEPS, run_dir
 from utils import globals_utils as g
-from utils.hypotheses import hypothesis_name, is_sta_step
+from utils.hypotheses import hypothesis_name, is_motion_sta_step, is_sta_step
 from utils.paths_utils import PathKind, path_for
 
-BASE_STEP_LABELS = {g.PREPROCESSING_STEP: "Preprocessing", g.SPIKE_STEP: "Spike Detection", g.BEHAVIOR_STEP: "Behavior Split", g.ANATOMY_STEP: "Anatomy Crop", g.DECOMPOSITION_STEP: "PCA / ICA", g.SNAPT_STEP: "SNAPT", g.ONEP_STA_STEP: "Stim-triggered average", g.ONEP_ROI_STEP: "PCA / ICA ROIs", g.ONEP_TRACE_STEP: "ROI movie traces"}
+BASE_STEP_LABELS = {g.PREPROCESSING_STEP: "Preprocessing", g.SPIKE_STEP: "Spike Detection", g.BEHAVIOR_STEP: "Behavior Split", g.ANATOMY_STEP: "Anatomy Crop", g.MOTION_REGRESSION_STEP: "Motion regression", g.MOTION_COMPARISON_STEP: "Motion comparison", g.DECOMPOSITION_STEP: "PCA / ICA", g.SNAPT_STEP: "SNAPT", g.ONEP_STA_STEP: "Stim-triggered average", g.ONEP_ROI_STEP: "PCA / ICA ROIs", g.ONEP_TRACE_STEP: "ROI movie traces"}
 
 
 def step_label(step: str) -> str:
     """The name of a step in the pages; an STA step shows its hypothesis: 'STA Maps (fast)'."""
+    if is_motion_sta_step(step):
+        return f"STA Maps, motion regressed ({hypothesis_name(step)})"
     return f"STA Maps ({hypothesis_name(step)})" if is_sta_step(step) else BASE_STEP_LABELS.get(step, step)
 
 

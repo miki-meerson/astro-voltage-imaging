@@ -8,6 +8,7 @@ from pathlib import Path
 import numpy as np
 
 from utils.clusters_utils import cluster_mask2d_from_cluster, extract_clusters, mask_mean_trace, saved_cluster_args
+from utils.footprints import footprint_iou, pixel_numbers
 from utils.sta_stats_utils import cluster_trace_wide
 
 # Cluster traces are DISPLAYED over -N..+N frames around the spike (clipped to the saved STA window). Only the analysis window
@@ -25,6 +26,46 @@ def cluster_pixels_fullres(mask2d: np.ndarray, crop, spatial_bin: int) -> tuple[
     full_y = (y0 + ys)[:, None] * b + block_y.ravel()[None, :]
     full_x = (x0 + xs)[:, None] * b + block_x.ravel()[None, :]
     return full_y.ravel(), full_x.ravel()
+
+
+def wide_half_window(pre_frames: int, post_frames: int, time_bin: int) -> int:
+    """Half-width, in frames, of the wide trace of a cluster: the usual one, or the whole saved window of a slow hypothesis (time-binned)."""
+    return max(int(pre_frames), int(post_frames)) if time_bin > 1 else TRACE_HALF_WINDOW_FRAMES
+
+
+def footprint_results(path: str | Path, footprints: list[tuple[np.ndarray, np.ndarray, str]]) -> list[dict]:
+    """What the saved result at `path` says at footprints that are not clusters of it, each given as (ys, xs, sign) with full-resolution pixels: [{trace: (t, trace), candidate}]. `trace` is the
+    wide trace (the same quantity as cluster["wide_trace"]) that the result's STA gives over the footprint; `candidate` the cluster of that sign, significant or not, that overlaps the footprint most
+    ({p, mass, n_px, frames, iou}, None when none overlaps). The file is read once. Pixels outside the result's field (the crop of an anatomy result) are left out; a footprint with none inside is a
+    ValueError."""
+    head = read_result_header(path)
+    with np.load(path, allow_pickle=True) as d:
+        sta = np.asarray(d["observed_sta_movie"], dtype=np.float32)
+        found = extract_clusters(effect_movie=np.asarray(d["observed_effect_movie"], dtype=np.float32), **saved_cluster_args(d))
+    y0, x0 = (head["crop"][0], head["crop"][2]) if head["crop"] is not None else (0, 0)
+    half_window = wide_half_window(head["pre_frames"], head["post_frames"], head["time_bin"])
+    candidates = []
+    for cluster in found:
+        mask = cluster_mask2d_from_cluster(cluster)
+        if mask is not None and mask.any():
+            pixels = pixel_numbers(*cluster_pixels_fullres(mask, head["crop"], head["spatial_bin"]))
+            candidates.append((str(cluster.get("sign", "")), pixels, {"p": float(cluster["p_value"]), "mass": float(cluster["mass"]), "n_px": int(pixels.size),
+                                                                        "frames": int(np.asarray(cluster["mask3d"], dtype=bool).any(axis=(1, 2)).sum())}))
+    results = []
+    for ys, xs, sign in footprints:
+        rows, cols = np.asarray(ys, dtype=int) // head["spatial_bin"] - y0, np.asarray(xs, dtype=int) // head["spatial_bin"] - x0
+        inside = (rows >= 0) & (rows < sta.shape[1]) & (cols >= 0) & (cols < sta.shape[2])
+        if not inside.any():
+            raise ValueError(f"A footprint is outside the field of {Path(path).name}.")
+        mask = np.zeros(sta.shape[1:], dtype=bool)
+        mask[rows[inside], cols[inside]] = True
+        footprint, best = pixel_numbers(ys, xs), None
+        for kind, pixels, record in candidates:
+            iou = footprint_iou(footprint, pixels) if kind == str(sign) else 0.0
+            if iou > 0 and (best is None or iou > best["iou"]):
+                best = {**record, "iou": round(iou, 4)}
+        results.append({"trace": cluster_trace_wide(sta, head["pre_frames"], head["post_frames"], tuple(head["baseline_window"]), mask, half_window), "candidate": best})
+    return results
 
 
 def cluster_center_fullres(mask2d: np.ndarray, crop, spatial_bin: int) -> tuple[float, float]:
@@ -118,7 +159,7 @@ def load_cluster_result(path: str | Path):
             if mask.shape == wide["sta"].shape[1:]:
                 cluster["wide_trace"] = cluster_trace_wide(
                     wide["sta"], wide["pre"], wide["post"], wide["baseline_window"], mask,
-                    max(wide["pre"], wide["post"]) if time_bin > 1 else TRACE_HALF_WINDOW_FRAMES,  # a slow hypothesis shows its whole saved window
+                    wide_half_window(wide["pre"], wide["post"], time_bin),
                 )
             sig.append((cluster, mask))
     del wide

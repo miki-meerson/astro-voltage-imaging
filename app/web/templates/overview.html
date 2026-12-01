@@ -46,8 +46,24 @@
             </td>
           </tr>
           {% endfor %}
+          {% for step in motion_steps %}
+          <tr>
+            <td><b>{{ step.name }}</b><div class="muted small">{{ step.note }}</div></td>
+            <td><span class="chip {{ step.status }}">{{ step.status.replace("_", " ") }}</span></td>
+            <td class="num">
+              {% if analysis_ready and step.status not in ("running", "pending", "waiting", "queued") %}
+              <form method="post" action="/experiments/{{ exp.id }}/{{ step.action }}"><button class="secondary small" type="submit">{{ "Rerun" if step.status != "not_run" else "Run" }}</button></form>
+              {% endif %}
+            </td>
+          </tr>
+          {% endfor %}
         </tbody>
       </table>
+      {% if analysis_ready and motion_steps %}
+      <form method="post" action="/experiments/{{ exp.id }}/run-motion-control" style="margin-top:8px">
+        <button type="submit" title="Starts the motion regression, then the motion-regressed STA and the comparison, each when the one before it is done. Needs the STA results of the hypotheses with the motion control.">Approve results and run the motion control</button>
+      </form>
+      {% endif %}
     </div>
   </section>
 
@@ -70,6 +86,27 @@
     <figure><canvas id="bm-masked"></canvas><figcaption>With masking: the border is left out</figcaption></figure>
   </div>
 </section>
+
+{% if motion_steps %}
+<section class="panel" id="motion-control-panel">
+  <div class="panel-head">
+    <div>
+      <h2>Variance explained by motion</h2>
+      <p class="muted small">Per pixel, from the motion regression. The registration border is left out, like in the STA test.</p>
+    </div>
+    {% if motion_overview %}<span class="chip off" title="median over the analysed pixels of the field">R&sup2; median {{ "%.3f"|format(motion_overview.regression.r2_median) }} &middot; 90th percentile {{ "%.3f"|format(motion_overview.regression.r2_p90) }}</span>{% endif %}
+  </div>
+  {% if motion_overview %}
+  <script type="application/json" id="motion-control-data">{{ motion_overview|tojson }}</script>
+  <div class="grid-2">
+    <img class="map" src="/experiments/{{ exp.id }}/motion-r2.png?run={{ motion_overview.run_id }}" alt="Variance explained by motion in every pixel of the field">
+    <canvas class="plot motion-control-hist" style="height:340px"></canvas>
+  </div>
+  {% else %}
+  <div class="empty">{{ motion_message }}</div>
+  {% endif %}
+</section>
+{% endif %}
 
 <section class="panel" id="behavior-results">
   <div class="panel-head">
@@ -117,6 +154,10 @@
 {% endblock %}
 {% block scripts %}
 <script src="{{ url_for('static', filename='js/zoomable.js') }}"></script>
+<script src="{{ url_for('static', filename='js/time_axis.js') }}"></script>
+<script src="{{ url_for('static', filename='js/plot_canvas.js') }}"></script>
+<script src="{{ url_for('static', filename='js/polarity.js') }}"></script>
+<script src="{{ url_for('static', filename='js/motion_control.js') }}"></script>
 <script src="{{ url_for('static', filename='js/experiment_behavior.js') }}"></script>
 <script src="{{ url_for('static', filename='js/border_snippets.js') }}"></script>
 <script src="{{ url_for('static', filename='js/form_rules.js') }}"></script>

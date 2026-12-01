@@ -22,7 +22,7 @@ STATISTICS = ("baseline_subtracted",)  # the statistics the STA job can compute 
 NAME_PATTERN = re.compile(r"^[a-z][a-z0-9_]{0,31}$")  # safe in file names, step names and urls
 WINDOW_SETTINGS = ("baseline_window_seconds", "tested_window_seconds")
 NUMBER_SETTINGS = ("pre_seconds", "post_seconds", "silence_before_seconds", "silence_after_seconds", "time_bin_seconds")
-SETTINGS = ("name", "description", *NUMBER_SETTINGS, *WINDOW_SETTINGS, "statistic", "pool_cells")
+SETTINGS = ("name", "description", *NUMBER_SETTINGS, *WINDOW_SETTINGS, "statistic", "pool_cells", "motion_control")
 
 
 @dataclass(frozen=True)
@@ -54,6 +54,7 @@ class Hypothesis:
     time_bin_seconds: float  # the tested window is averaged in bins of this length (0 = every frame is tested)
     statistic: str
     pool_cells: bool  # true: the spikes of all cells are pooled into one list of events and tested once for the whole experiment, not once per cell
+    motion_control: bool  # true: the hypothesis also gets the motion control, its STA again on the astro movie with the motion regressed out (a pipeline step of its own, not a setting of the STA run)
 
     def settings(self) -> dict:
         """The settings as stored with a run (plain numbers and lists)."""
@@ -116,11 +117,21 @@ def is_sta_step(step: str) -> bool:
     return str(step).startswith(g.STA_STEP_PREFIX)
 
 
+def motion_sta_step(name: str) -> str:
+    """The motion-regressed twin of the hypothesis `name` (for example 'sta_motion:fast')."""
+    return g.STA_MOTION_STEP_PREFIX + name
+
+
+def is_motion_sta_step(step: str) -> bool:
+    return str(step).startswith(g.STA_MOTION_STEP_PREFIX)
+
+
 def hypothesis_name(step: str) -> str:
-    """The hypothesis name inside an STA step ('sta:fast' -> 'fast')."""
-    if not is_sta_step(step):
-        raise ValueError(f"{step!r} is not an STA step (STA steps start with {g.STA_STEP_PREFIX!r}).")
-    return str(step)[len(g.STA_STEP_PREFIX):]
+    """The hypothesis name inside an STA step or its motion-regressed twin ('sta:fast' and 'sta_motion:fast' -> 'fast')."""
+    for prefix in (g.STA_STEP_PREFIX, g.STA_MOTION_STEP_PREFIX):
+        if str(step).startswith(prefix):
+            return str(step)[len(prefix):]
+    raise ValueError(f"{step!r} is not an STA step (STA steps start with {g.STA_STEP_PREFIX!r} or {g.STA_MOTION_STEP_PREFIX!r}).")
 
 
 def catalogue_file(project_root: str | Path) -> Path:
@@ -160,10 +171,11 @@ def _hypothesis(entry: object, index: int, source: Path) -> Hypothesis:
          f"the name {name!r} must be lower case letters, digits and underscores, starting with a letter (at most 32 characters)"),
         (entry["statistic"] in STATISTICS, f"unknown statistic {entry['statistic']!r}. Available: {', '.join(STATISTICS)}"),
         (isinstance(entry["pool_cells"], bool), f"pool_cells must be true or false, got {entry['pool_cells']!r}"),
+        (isinstance(entry["motion_control"], bool), f"motion_control must be true or false, got {entry['motion_control']!r}"),
     ])
     where = f"{source.name}, hypothesis {entry['name']}"
     hypothesis = Hypothesis(
-        name=entry["name"], description=str(entry["description"]).strip(), statistic=entry["statistic"], pool_cells=entry["pool_cells"],
+        name=entry["name"], description=str(entry["description"]).strip(), statistic=entry["statistic"], pool_cells=entry["pool_cells"], motion_control=entry["motion_control"],
         **{key: _number(entry, key, where) for key in NUMBER_SETTINGS}, **{key: _window(entry, key, where) for key in WINDOW_SETTINGS},
     )
     saved = Window(-hypothesis.pre_seconds, hypothesis.post_seconds)

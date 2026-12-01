@@ -14,6 +14,8 @@
 #   statistic                    baseline_subtracted (the effect is the average minus the baseline)
 #   pool_cells                   false: every cell is tested on its own spikes. true: the spikes of all cells are pooled into one list of events and tested once
 #                                for the whole experiment (the silence rule then applies between pooled spikes; only the 'all' result type is made)
+#   motion_control               true: the hypothesis also gets the motion control: its STA is run again on the astro movie with the motion regressed out,
+#                                and the clusters of the two runs are compared. false: no control for this hypothesis
 hypotheses:
   - name: fast
     description: Fast, voltage-like changes within about +-0.35 s of the spike (the method used so far)
@@ -26,6 +28,7 @@ hypotheses:
     time_bin_seconds: 0
     statistic: baseline_subtracted
     pool_cells: false
+    motion_control: true
 
   - name: post_spike
     description: Depolarization that starts at the spike peak, the change in the first 3 seconds after it (both directions are tested)
@@ -38,6 +41,7 @@ hypotheses:
     time_bin_seconds: 0
     statistic: baseline_subtracted
     pool_cells: false
+    motion_control: false
 
   - name: slow_ramp
     description: A slow build-up around the spike, from 7 s before to 3 s after it, in 0.5 s steps, against a baseline 12 to 9.5 s before it (both directions are tested)
@@ -50,6 +54,7 @@ hypotheses:
     time_bin_seconds: 0.5
     statistic: baseline_subtracted
     pool_cells: false
+    motion_control: false
 
   - name: population_events
     description: "Fast changes within about +-0.35 s of a spike of ANY cell: all cells' spikes pooled into one list of events and tested once (a field-wide response to neural activity)"
@@ -62,3 +67,4 @@ hypotheses:
     time_bin_seconds: 0
     statistic: baseline_subtracted
     pool_cells: true
+    motion_control: false

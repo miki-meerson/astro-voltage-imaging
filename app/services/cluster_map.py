@@ -5,11 +5,11 @@ from __future__ import annotations
 import numpy as np
 
 from app.db import experiment_repository
-from app.services import caches, polarity
+from app.services import caches, motion_control, polarity
 from app.services.hypothesis_summary import completed_sta_run
 from app.services.runs import hypothesis_for
 from utils import globals_utils as g
-from utils.cluster_map_summary import load_cluster_map_summary
+from utils.cluster_map_summary import load_cluster_map_summary, trace_dynamics
 from utils.delay_distance import DISTANCE_MEASURES, delay_distance_stats, distance_measures, peak_time
 from utils.file_utils import read_json
 from utils.movie_utils import read_frame_rate
@@ -21,7 +21,8 @@ from utils.roi_groups import part_of_anatomy_group
 def cluster_map(settings, experiment_id: int, step: str) -> dict:
     """The saved summary of the newest completed run of the hypothesis `step` (see utils/cluster_map_summary.py): {run_id, fps, excluded_segments, anatomy_radius_px (the half-size of the window the anatomical configuration looks at around a ROI, None without one), run_folder, result_types, cells: {cell: {roi, motion,
     n_spikes, neuron_trace}}, clusters: [{cell, result_type, sign, p, mass, first_rel, last_rel, n_px, center, ys, xs, t, trace}], dynamics}. Raises FileNotFoundError saying which
-    step makes the file when the run has none, and ValueError for a pooled hypothesis (one result for the whole experiment, no cells to map)."""
+    step makes the file when the run has none, and ValueError for a pooled hypothesis (one result for the whole experiment, no cells to map). A hypothesis with the motion control has only the clusters
+    the motion regression kept (see app/services/hypothesis_summary.py)."""
     if hypothesis_for(step).pool_cells:
         raise ValueError("A pooled hypothesis has one result for the whole experiment: there are no cells to map.")
     run, sta_dir = completed_sta_run(settings, experiment_id, step)
@@ -32,6 +33,11 @@ def cluster_map(settings, experiment_id: int, step: str) -> dict:
         hit = load_cluster_map_summary(sta_dir, run_label=int(run["id"]))  # a failed read is not cached
         caches.CLUSTER_MAP.put(key, hit)
     used = read_json(path_for(PathKind.STA_USED_PARAMETERS_JSON, sta_dir), "The STA used-parameters file", missing=missing_output_message("The used-parameters file", run["id"]))
+    lost = motion_control.lost_cluster_keys(settings, experiment_id, step)
+    if lost:  # the clusters the motion regression lost are not counted: nor are the cells that have no other
+        kept = motion_control.without_lost(hit["clusters"], lost)
+        kept_cells = {c["cell"] for c in kept}
+        hit = dict(hit, clusters=kept, cells={cell: record for cell, record in hit["cells"].items() if int(cell) in kept_cells}, dynamics=trace_dynamics(kept))
     return dict(hit, run_id=int(run["id"]), fps=read_frame_rate(experiment_repository.experiment_source_path(settings, int(experiment_id))),  # the times of the clusters are frames
                 excluded_segments=used.get("excluded_segments", []),  # [start, end) frames left out of the analysis
                 anatomy_radius_px=(used.get("anatomy_settings") or {}).get("anatomy_fullres_radius_px"))  # half-size of the square the anatomical configuration looks at around a ROI; None when the run has none

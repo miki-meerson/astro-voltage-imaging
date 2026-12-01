@@ -8,6 +8,7 @@
   const token = name => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
   const FONT = '12px "Segoe UI", system-ui, sans-serif';
   const PAD = {left: 52, right: 14, top: 12, bottom: 34};
+  const LOST = "#b9c1c9";  // a cluster that is gone with the motion regressed out (the outline on the map is the same grey: MOTION_LOST_COLOR in app/services/visualizations.py)
 
   function niceTicks(lo, hi, count) {
     const raw = (hi - lo) / Math.max(1, count - 1);
@@ -19,7 +20,7 @@
   }
 
   function extent(card) {
-    const times = card.clusters.flatMap(c => c.t);
+    const times = card.clusters.flatMap(c => c.regressed ? [...c.t, ...c.regressed.t] : c.t);
     return times.length ? [Math.min(...times), Math.max(...times)] : card.tested_window;
   }
 
@@ -32,7 +33,7 @@
     const width = box.width, height = box.height;
     const plot = {x0: PAD.left, y0: PAD.top, x1: width - PAD.right, y1: height - PAD.bottom};
     const [t0, t1] = extent(card);
-    const peak = Math.max(0.005, ...card.clusters.flatMap(c => c.trace.map(Math.abs)));
+    const peak = Math.max(0.005, ...card.clusters.flatMap(c => [...c.trace, ...(c.regressed ? c.regressed.trace : [])].map(Math.abs)));
     const limit = card.clusters.length ? peak * 1.15 : 0.05;
     const x = t => plot.x0 + (t - t0) / Math.max(t1 - t0, 1e-6) * (plot.x1 - plot.x0);
     const y = v => plot.y1 - (v + limit) / (2 * limit) * (plot.y1 - plot.y0);
@@ -71,12 +72,25 @@
       ctx.textBaseline = "middle";
       ctx.fillText("no significant clusters", (plot.x0 + plot.x1) / 2, (plot.y0 + plot.y1) / 2);
     }
-    ctx.lineWidth = 2;
     for (const cluster of card.clusters) {
-      ctx.strokeStyle = token(cluster.polarity === "depolarizing" ? "--dep" : "--hyper");
-      ctx.beginPath();
-      cluster.t.forEach((t, i) => (i ? ctx.lineTo(x(t), y(cluster.trace[i])) : ctx.moveTo(x(t), y(cluster.trace[i]))));
-      ctx.stroke();
+      const color = cluster.motion_status === "lost" ? LOST : token(cluster.polarity === "depolarizing" ? "--dep" : "--hyper");
+      // the trace as found (thick), and over it the trace with the motion regressed out (thin, white, dashed; what is left of a lost cluster too). They are close: the dashes show on the thick line.
+      for (const [line, stroke, width, dash] of [[cluster, color, 3, []], [cluster.regressed, "#ffffff", 1.5, [5, 4]]]) {
+        if (!line) continue;
+        ctx.strokeStyle = stroke;
+        ctx.lineWidth = width;
+        ctx.setLineDash(dash);
+        ctx.beginPath();
+        line.t.forEach((t, i) => (i ? ctx.lineTo(x(t), y(line.trace[i])) : ctx.moveTo(x(t), y(line.trace[i]))));
+        ctx.stroke();
+      }
+      ctx.setLineDash([]);
+    }
+    if (card.clusters.some(c => c.regressed)) {
+      ctx.fillStyle = "#aeb9c6";
+      ctx.textAlign = "right";
+      ctx.textBaseline = "top";
+      ctx.fillText("dashed: motion regressed out", plot.x1 - 6, plot.y0 + 3);
     }
   }
 

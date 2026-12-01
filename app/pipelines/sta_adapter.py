@@ -4,6 +4,7 @@ import argparse
 import json
 from pathlib import Path
 import sys
+from typing import Callable
 
 from app.cluster import client
 from app.settings import PROJECT_ROOT
@@ -25,7 +26,7 @@ def _optional_path(params: dict, key: str) -> Path | None:
     return Path(params[key]) if params.get(key) else None
 
 
-def _result_types(params: dict) -> list[str]:
+def result_types(params: dict) -> list[str]:
     result_types = params.get("result_types", DEFAULT_RESULT_TYPES)
     if isinstance(result_types, str):
         return [result_types]
@@ -60,11 +61,11 @@ def _check_inputs_and_make_output_dir(source_home: Path, out: Path, params: dict
     _validate_spike_suite2p_alignment(source_home, spike_run)
 
     behavior_run = _optional_path(params, "behavior_run")
-    if "behavioral" in _result_types(params):
+    if "behavioral" in result_types(params):
         if behavior_run is None or not path_for(PathKind.BEHAVIOR_SEGMENTS, behavior_run).exists():
             raise FileNotFoundError("STA behavioral result_type requires a project-owned behavioral run output.")
 
-    if g.ANATOMY_GROUP in _result_types(params):
+    if g.ANATOMY_GROUP in result_types(params):
         anatomy_run = _optional_path(params, "anatomy_run")
         crop_path = path_for(PathKind.ANATOMY_CROP_PARAMS, anatomy_run) if anatomy_run else None
         if crop_path is None or not crop_path.exists():
@@ -124,7 +125,7 @@ def _submit_group_test(out: Path, source_home: Path, params: dict, sta_job_id: s
     only prints a warning: the STA job is already submitted and does not depend on it. Returns the job id, or None."""
     if not params.get("run_group_test_after_sta", True):
         return None
-    if params.get("pool_cells") or g.ANATOMY_GROUP not in _result_types(params):
+    if params.get("pool_cells") or g.ANATOMY_GROUP not in result_types(params):
         print("Group test not submitted: this run has no 'anatomy' result type" + (" (a pooled hypothesis makes only the 'all' one)." if params.get("pool_cells") else "."))
         return None
     script = path_for(PathKind.GROUP_TEST_JOB_SCRIPT, PROJECT_ROOT)
@@ -172,7 +173,8 @@ def _run_cluster_job(config_path: Path, out: Path, params: dict, source_home: Pa
     return 0
 
 
-def main() -> None:
+def main(prepare_params: Callable[[dict, Path], dict] | None = None) -> None:
+    """`prepare_params(params, out)` gives the params of a run that differs from the plain STA (the motion-regressed twin); it raises FileNotFoundError, saying what to run first, when an input is missing."""
     ap = argparse.ArgumentParser()
     ap.add_argument("--experiment", required=True)
     ap.add_argument("--output", required=True)
@@ -183,6 +185,8 @@ def main() -> None:
     out = Path(args.output)
     out.mkdir(parents=True, exist_ok=True)
     params = json.loads(args.params_json or "{}")
+    if prepare_params is not None:
+        params = prepare_params(params, out)
 
     sta_home, spike_run, behavior_run = _check_inputs_and_make_output_dir(source_home, out, params)
     config_path = _write_config(sta_home, out, params, source_home, spike_run, behavior_run)

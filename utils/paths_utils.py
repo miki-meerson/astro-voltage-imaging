@@ -152,6 +152,12 @@ class PathKind(Enum):
     SNAPT_JOB_SCRIPT = auto()  # anchor: project
     SNAPT_CELL = auto()  # anchor: run; fields: cell
     SNAPT_SUMMARY = auto()  # anchor: run
+    MOTION_REGRESSION_JOB_SCRIPT = auto()  # anchor: project
+    MOTION_REGRESSION_RESULT = auto()  # anchor: run; fields: variant
+    MOTION_REGRESSION_MOVIE = auto()  # anchor: run; fields: variant
+    MOTION_REGRESSION_TRACES = auto()  # anchor: run
+    MOTION_REGRESSION_SUMMARY = auto()  # anchor: run
+    MOTION_COMPARISON = auto()  # anchor: run; fields: hypothesis
     RUN_DIR = auto()  # anchor: outputs root; fields: canonical_id, cell, step, run_id
     RUN_DIR_ATTEMPT = auto()  # anchor: outputs root; fields: canonical_id, cell, step, run_id, attempt
 
@@ -278,6 +284,12 @@ _REGISTRY: dict[PathKind, _Spec] = {
     PathKind.SNAPT_JOB_SCRIPT: _Spec(Anchor.PROJECT, (g.CLUSTER_CODE_DIR, g.SNAPT_JOB_SCRIPT)),
     PathKind.SNAPT_CELL: _Spec(_R, (g.SNAPT_DIR, g.SNAPT_CELL_TEMPLATE)),
     PathKind.SNAPT_SUMMARY: _Spec(_R, (g.SNAPT_SUMMARY,)),
+    PathKind.MOTION_REGRESSION_JOB_SCRIPT: _Spec(Anchor.PROJECT, (g.CLUSTER_CODE_DIR, g.MOTION_REGRESSION_JOB_SCRIPT)),
+    PathKind.MOTION_REGRESSION_RESULT: _Spec(_R, (g.MOTION_REGRESSION_RESULT_TEMPLATE,)),
+    PathKind.MOTION_REGRESSION_MOVIE: _Spec(_R, (g.MOTION_REGRESSION_MOVIE_TEMPLATE,)),
+    PathKind.MOTION_REGRESSION_TRACES: _Spec(_R, (g.MOTION_REGRESSION_TRACES,)),
+    PathKind.MOTION_REGRESSION_SUMMARY: _Spec(_R, (g.MOTION_REGRESSION_SUMMARY,)),
+    PathKind.MOTION_COMPARISON: _Spec(_R, (g.MOTION_COMPARISON_TEMPLATE,)),
     PathKind.RUN_DIR: _Spec(Anchor.OUTPUT_ROOT, (g.RUN_DIR_TEMPLATE,)),
     PathKind.RUN_DIR_ATTEMPT: _Spec(Anchor.OUTPUT_ROOT, (g.RUN_DIR_ATTEMPT_TEMPLATE,)),
 }
@@ -362,9 +374,12 @@ class STAPaths:
     suite2p_path: Path
     raw_movie_path: Path
     bad_segments_path: Path
+    cache_home: Path  # the folder whose pipeline_results/pb_corrected holds the binned movies the STA job caches (the experiment folder, except for a run on another movie)
 
 
-def resolve_sta_paths(home_dir: str | Path, sta_home_dir: str | Path | None = None) -> STAPaths:
+def resolve_sta_paths(home_dir: str | Path, sta_home_dir: str | Path | None = None, astro_movie_path: str | Path | None = None, cache_home: str | Path | None = None) -> STAPaths:
+    """The paths of an STA run on the experiment folder `home_dir`. `astro_movie_path` and `cache_home` are for a run on another astro movie than the experiment's (the motion-regressed twin):
+    the movie, and the folder its binned copies are cached in so they never replace the experiment's own."""
     home_dir = Path(home_dir)
     sta_home = Path(sta_home_dir) if sta_home_dir is not None else home_dir
     if path_for(PathKind.STA_ALGORITHM_HOME, sta_home).exists():
@@ -374,7 +389,8 @@ def resolve_sta_paths(home_dir: str | Path, sta_home_dir: str | Path | None = No
         sta_dir=sta_home / g.STA_ANALYSIS_DIR,
         pb_dir=path_for(PathKind.PB_CORRECTED_DIR, home_dir),
         mc_dir=path_for(PathKind.MOTION_CORRECTED_DIR, home_dir),
-        astro_movie_path=path_for(PathKind.ASTRO_PB_MOVIE, home_dir),
+        astro_movie_path=Path(astro_movie_path) if astro_movie_path else path_for(PathKind.ASTRO_PB_MOVIE, home_dir),
+        cache_home=Path(cache_home) if cache_home else home_dir,
         suite2p_path=path_for(PathKind.SUITE2P_PLANE0, home_dir),
         raw_movie_path=home_dir / g.RAW_MOVIE,
         bad_segments_path=path_for(PathKind.BAD_SEGMENTS, home_dir),
